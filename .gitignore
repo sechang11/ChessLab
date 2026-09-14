@@ -1,0 +1,23 @@
+# Corpus and downloads -- rebuildable, and potentially large
+data/*.duckdb
+data/*.duckdb.wal
+data/*.pgn
+# Downloaded caches: the puzzle sample is 14 MB and fetch_reference.py rebuilds it
+data/*.csv
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local run config that names paths on one machine
+.claude/settings.local.json

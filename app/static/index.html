@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='none' stroke='%235FA1DC' stroke-width='3'/><circle cx='16' cy='16' r='5' fill='%235FA1DC'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Source+Sans+3:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<div class="shell">
+
+  <nav class="rail">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <span class="wordmark">Orbit</span>
+    </div>
+    <p class="tagline">Train on your own mistakes</p>
+
+    <ul class="nav" id="nav">
+      <li><a href="#/home"      data-route="home">Home</a></li>
+      <li><a href="#/coach"     data-route="coach">Coach</a></li>
+      <li><a href="#/course"    data-route="course">Course</a></li>
+      <li><a href="#/drills"    data-route="drills">Drills<span class="pip" id="pip-due" hidden>0</span></a></li>
+      <li><a href="#/patterns"  data-route="patterns">Patterns</a></li>
+      <li><a href="#/review"    data-route="review">Review</a></li>
+      <li><a href="#/analysis"  data-route="analysis">Analysis</a></li>
+      <li><a href="#/play"      data-route="play">Play</a></li>
+      <li><a href="#/openings"  data-route="openings">Openings</a></li>
+      <li><a href="#/masters"   data-route="masters">Masters</a></li>
+      <li><a href="#/endgames"  data-route="endgames">Endgames</a></li>
+      <li><a href="#/compete"   data-route="compete">Compete</a></li>
+      <li><a href="#/glossary"  data-route="glossary">Glossary</a></li>
+      <li><a href="#/import"    data-route="import">Import games</a></li>
+    </ul>
+
+    <div class="rail-foot">
+      <label class="field player-pick" id="player-pick" hidden>
+        <span>Analysing as</span>
+        <select id="player-select"></select>
+      </label>
+      <button class="pal-open" id="open-palette" type="button">
+        <span>Search…</span><kbd>Ctrl K</kbd>
+      </button>
+      <div class="rail-actions">
+        <button class="ghost" id="theme-toggle" type="button">Light theme</button>
+        <button class="ghost" id="open-settings" type="button">Settings</button>
+      </div>
+      <div class="engine-chip" id="engine-chip">
+        <span class="dot" data-state="unknown"></span>
+        <span id="engine-label">checking engine…</span>
+      </div>
+    </div>
+  </nav>
+
+  <main class="view" id="view" tabindex="-1"></main>
+
+</div>
+
+<div class="toast-stack" id="toasts" role="status" aria-live="polite"></div>
+
+<dialog id="palette" aria-label="Search Orbit">
+  <div class="pal-input">
+    <input id="palette-q" type="text" autocomplete="off" spellcheck="false"
+           role="combobox" aria-expanded="true" aria-controls="palette-results"
+           aria-autocomplete="list"
+           placeholder="Search views, openings, patterns, games, terms…">
+  </div>
+  <div class="pal-results" id="palette-results" role="listbox" aria-label="Results"></div>
+  <div class="pal-foot">
+    <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+    <span><kbd>↵</kbd> open</span>
+    <span><kbd>Esc</kbd> close</span>
+  </div>
+</dialog>
+
+<dialog id="settings" aria-label="Settings">
+  <header>Settings<button class="ghost" id="close-settings" type="button">Close</button></header>
+  <div id="settings-body"></div>
+</dialog>
+
+<script src="/static/board.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

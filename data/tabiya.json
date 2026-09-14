@@ -1,0 +1,110 @@
+{
+ "ruy-lopez": {
+  "key": "ruy-lopez",
+  "name": "Ruy Lopez",
+  "fen": "r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 4 6",
+  "line": "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7",
+  "plies": 10,
+  "games": 1287,
+  "pool": 3969
+ },
+ "italian": {
+  "key": "italian",
+  "name": "Italian Game",
+  "fen": "r1bqk1nr/pppp1ppp/2n5/b3p3/2B1P3/2P2N2/P2P1PPP/RNBQK2R w KQkq - 1 6",
+  "line": "1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.b4 Bxb4 5.c3 Ba5",
+  "plies": 10,
+  "games": 199,
+  "pool": 1087
+ },
+ "sicilian": {
+  "key": "sicilian",
+  "name": "Sicilian Defence",
+  "fen": "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq - 1 5",
+  "line": "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6",
+  "plies": 8,
+  "games": 1064,
+  "pool": 4641
+ },
+ "french": {
+  "key": "french",
+  "name": "French Defence",
+  "fen": "rnbqk2r/pppnbppp/4p3/3pP1B1/3P4/2N5/PPP2PPP/R2QKBNR w KQkq - 1 6",
+  "line": "1.e4 e6 2.d4 d5 3.Nc3 Nf6 4.Bg5 Be7 5.e5 Nfd7",
+  "plies": 10,
+  "games": 139,
+  "pool": 2279
+ },
+ "caro-kann": {
+  "key": "caro-kann",
+  "name": "Caro-Kann Defence",
+  "fen": "rn1qkbnr/pp2pppp/2p3b1/8/3P4/6N1/PPP2PPP/R1BQKBNR w KQkq - 3 6",
+  "line": "1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Bf5 5.Ng3 Bg6",
+  "plies": 10,
+  "games": 180,
+  "pool": 954
+ },
+ "pirc-modern": {
+  "key": "pirc-modern",
+  "name": "Pirc and Modern",
+  "fen": "rnbq1rk1/ppp1ppbp/3p1np1/8/3PP3/2N2N2/PPP1BPPP/R1BQK2R w KQ - 4 6",
+  "line": "1.e4 d6 2.d4 Nf6 3.Nc3 g6 4.Nf3 Bg7 5.Be2 O-O",
+  "plies": 10,
+  "games": 51,
+  "pool": 436
+ },
+ "qgd": {
+  "key": "qgd",
+  "name": "Queen's Gambit Declined",
+  "fen": "r1bqk2r/pppnbppp/4pn2/3p2B1/2PP4/2N1P3/PP3PPP/R2QKBNR w KQkq - 1 6",
+  "line": "1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Bg5 Be7 5.e3 Nbd7",
+  "plies": 10,
+  "games": 249,
+  "pool": 4691
+ },
+ "slav": {
+  "key": "slav",
+  "name": "Slav Defence",
+  "fen": "rn1qkb1r/pp2pppp/2p2n2/5b2/P1pP4/2N2N2/1P2PPPP/R1BQKB1R w KQkq - 1 6",
+  "line": "1.d4 d5 2.c4 c6 3.Nf3 Nf6 4.Nc3 dxc4 5.a4 Bf5",
+  "plies": 10,
+  "games": 199,
+  "pool": 781
+ },
+ "nimzo-indian": {
+  "key": "nimzo-indian",
+  "name": "Nimzo-Indian Defence",
+  "fen": "rnbq1rk1/ppp2ppp/4pn2/3p4/1bPP4/2NBP3/PP3PPP/R1BQK1NR w KQ - 0 6",
+  "line": "1.d4 Nf6 2.c4 e6 3.Nc3 Bb4 4.e3 O-O 5.Bd3 d5",
+  "plies": 10,
+  "games": 159,
+  "pool": 2054
+ },
+ "kings-indian": {
+  "key": "kings-indian",
+  "name": "King's Indian Defence",
+  "fen": "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQK2R w KQ - 0 7",
+  "line": "1.d4 Nf6 2.Nf3 g6 3.c4 Bg7 4.Nc3 O-O 5.e4 d6 6.Be2 e5",
+  "plies": 12,
+  "games": 416,
+  "pool": 2203
+ },
+ "grunfeld": {
+  "key": "grunfeld",
+  "name": "Gr\u00fcnfeld Defence",
+  "fen": "rnbqk2r/ppp1ppbp/6p1/8/3PP3/2P5/P4PPP/R1BQKBNR w KQkq - 1 7",
+  "line": "1.d4 Nf6 2.c4 g6 3.Nc3 d5 4.cxd5 Nxd5 5.e4 Nxc3 6.bxc3 Bg7",
+  "plies": 12,
+  "games": 143,
+  "pool": 1150
+ },
+ "benoni": {
+  "key": "benoni",
+  "name": "Benoni and Benko",
+  "fen": "rnbqkb1r/pp3p1p/3p1np1/2pP4/8/2N2N2/PP2PPPP/R1BQKB1R w KQkq - 0 7",
+  "line": "1.d4 Nf6 2.c4 e6 3.Nc3 c5 4.d5 d6 5.Nf3 exd5 6.cxd5 g6",
+  "plies": 12,
+  "games": 91,
+  "pool": 389
+ }
+}

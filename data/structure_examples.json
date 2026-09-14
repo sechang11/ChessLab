@@ -1,0 +1,306 @@
+{
+ "isolated": [
+  {
+   "feature": "isolated",
+   "fen": "2r4r/pp1k3p/6p1/3pPp2/3P4/3P4/P2K2PP/R1R5 w - - 3 21",
+   "squares": [
+    "d5"
+   ],
+   "caption": "Black's isolated pawn on d5",
+   "pieces": 18,
+   "game": "Alekhine, Alexander - Giese",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "isolated",
+   "fen": "5Q2/1b1p1pp1/6k1/p2pPp2/P7/6q1/1Pr3PP/5R1K w - - 0 25",
+   "squares": [
+    "e5"
+   ],
+   "caption": "White's isolated pawn on e5",
+   "pieces": 18,
+   "game": "Alekhine, Alexander - Izbinsky, Stefan",
+   "event": "All-Russian",
+   "year": "1909"
+  },
+  {
+   "feature": "isolated",
+   "fen": "6k1/pp3p1p/2p5/2q1P2n/6pP/1P1Q1pP1/1PP2K2/R7 w - - 1 27",
+   "squares": [
+    "e5"
+   ],
+   "caption": "White's isolated pawn on e5",
+   "pieces": 19,
+   "game": "Alekhine, Alexander - Zubakin, N.",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "isolated",
+   "fen": "5r1k/6pp/pp6/2pn2q1/8/3P1PB1/PPQ3PP/4R1K1 w - - 0 31",
+   "squares": [
+    "d3"
+   ],
+   "caption": "White's isolated pawn on d3",
+   "pieces": 19,
+   "game": "Wiarda, A. - Alekhine, Alexander",
+   "event": "Duesseldorf",
+   "year": "1908"
+  }
+ ],
+ "doubled": [
+  {
+   "feature": "doubled",
+   "fen": "2r4r/pp1k3p/6p1/3pPp2/3P4/3P4/P2K2PP/R1R5 w - - 3 21",
+   "squares": [
+    "d3",
+    "d4"
+   ],
+   "caption": "White's doubled pawns on d3, d4",
+   "pieces": 18,
+   "game": "Alekhine, Alexander - Giese",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "doubled",
+   "fen": "6k1/pp3p1p/2p5/2q1P2n/6pP/1P1Q1pP1/1PP2K2/R7 w - - 1 27",
+   "squares": [
+    "b2",
+    "b3"
+   ],
+   "caption": "White's doubled pawns on b2, b3",
+   "pieces": 19,
+   "game": "Alekhine, Alexander - Zubakin, N.",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "doubled",
+   "fen": "5rk1/2p3pp/1r6/1p1pP3/1P1P1P2/R3B2n/5P1P/3q1R1K w - - 0 27",
+   "squares": [
+    "f2",
+    "f4"
+   ],
+   "caption": "White's doubled pawns on f2, f4",
+   "pieces": 20,
+   "game": "Alekhine, Alexander - Vjachirev",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "doubled",
+   "fen": "1r2r1k1/p2q2pp/4Np2/1p1pbP2/2p5/5B2/PQ3PPP/4RR1K w - - 2 29",
+   "squares": [
+    "f2",
+    "f5"
+   ],
+   "caption": "White's doubled pawns on f2, f5",
+   "pieces": 23,
+   "game": "Romaskevic - Alekhine, Alexander",
+   "event": "Earl tourn",
+   "year": "1906"
+  }
+ ],
+ "backward": [
+  {
+   "feature": "backward",
+   "fen": "6k1/pp3p1p/2p5/2q1P2n/6pP/1P1Q1pP1/1PP2K2/R7 w - - 1 27",
+   "squares": [
+    "f7"
+   ],
+   "caption": "Black's backward pawn on f7",
+   "pieces": 19,
+   "game": "Alekhine, Alexander - Zubakin, N.",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "backward",
+   "fen": "r3k2r/pp5p/6p1/3pPp2/3q4/2PP4/P2K2PP/R6R w kq - 0 19",
+   "squares": [
+    "d5"
+   ],
+   "caption": "Black's backward pawn on d5",
+   "pieces": 19,
+   "game": "Alekhine, Alexander - Giese",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "backward",
+   "fen": "2r3k1/p3qp1p/5Rpn/2ppP3/3N4/3PQ2P/PP4P1/6K1 w - - 0 25",
+   "squares": [
+    "d3"
+   ],
+   "caption": "White's backward pawn on d3",
+   "pieces": 20,
+   "game": "Alekhine, Alexander - Manko, V.",
+   "event": "corr",
+   "year": "1907"
+  },
+  {
+   "feature": "backward",
+   "fen": "r4rk1/4npb1/p1p4B/1p2P2P/2Pn2q1/N3QR2/PP4P1/5RK1 w - - 1 23",
+   "squares": [
+    "f7"
+   ],
+   "caption": "Black's backward pawn on f7",
+   "pieces": 23,
+   "game": "Sachovskoj - Alekhine, Alexander",
+   "event": "Earl tourn",
+   "year": "1906"
+  }
+ ],
+ "hole": [
+  {
+   "feature": "hole",
+   "fen": "5r1k/pppqnrpp/1b6/3pP2P/3P1PR1/1Q1BB3/PP2KP2/6R1 w - - 1 25",
+   "squares": [
+    "e6"
+   ],
+   "caption": "A hole in Black's camp on e6",
+   "pieces": 25,
+   "game": "Carlsen,M - Tang,Andrew",
+   "event": "Katara Bullet Final 2021",
+   "year": "2021"
+  },
+  {
+   "feature": "hole",
+   "fen": "2br2k1/ppqnbppp/2p1p3/4P3/2P3Q1/PBB3N1/1P3PPP/4R1K1 w - - 3 23",
+   "squares": [
+    "d6"
+   ],
+   "caption": "A hole in Black's camp on d6",
+   "pieces": 26,
+   "game": "Alekhine, Alexander - Schlechter, Carl",
+   "event": "Karlsbad",
+   "year": "1911"
+  },
+  {
+   "feature": "hole",
+   "fen": "2krr3/1pp2pp1/p4n1p/2b5/2p1PB2/2P2N2/PPbNRPPP/R5K1 w - - 8 17",
+   "squares": [
+    "d3"
+   ],
+   "caption": "A hole in White's camp on d3",
+   "pieces": 26,
+   "game": "Post, Ehrhardt - Alekhine, Alexander",
+   "event": "DSB-19.Kongress",
+   "year": "1914"
+  },
+  {
+   "feature": "hole",
+   "fen": "1k1rr3/pppnqbpp/2p2p2/8/4PP2/2N1Q2P/PPP1B1P1/2KR3R w - - 3 17",
+   "squares": [
+    "e6"
+   ],
+   "caption": "A hole in Black's camp on e6",
+   "pieces": 26,
+   "game": "Carlsen,M - Vajda,S",
+   "event": "FSGM December",
+   "year": "2003"
+  }
+ ],
+ "outpost": [
+  {
+   "feature": "outpost",
+   "fen": "2rr2k1/pp4pp/3N4/4P3/1Q1P4/4b3/PP3q1P/R3K3 w Q - 2 29",
+   "squares": [
+    "d6"
+   ],
+   "caption": "White's knight on an outpost at d6",
+   "pieces": 18,
+   "game": "Alekhine, Alexander - Johner, Paul F",
+   "event": "Karlsbad",
+   "year": "1911"
+  },
+  {
+   "feature": "outpost",
+   "fen": "2k5/pp6/2np3q/3pr3/4nN2/3B3P/PPP1Q3/1K1R4 w - - 8 31",
+   "squares": [
+    "e4"
+   ],
+   "caption": "Black's knight on an outpost at e4",
+   "pieces": 18,
+   "game": "Alekhine, Alexander - Olland, Adolf Georg",
+   "event": "Stockholm",
+   "year": "1912"
+  },
+  {
+   "feature": "outpost",
+   "fen": "r4k2/6p1/4p2p/1p1b1p2/2pP3P/2PnPP2/3NB3/1K3R2 w - - 5 25",
+   "squares": [
+    "d3"
+   ],
+   "caption": "Black's knight on an outpost at d3",
+   "pieces": 19,
+   "game": "Alekhine, Alexander - Duras, Oldrich",
+   "event": "DSB-17.Kongress",
+   "year": "1910"
+  },
+  {
+   "feature": "outpost",
+   "fen": "4r1n1/5R2/6Nk/p2pN2p/P2P1P2/1P6/2r1b1PP/4R1K1 w - - 0 31",
+   "squares": [
+    "e5"
+   ],
+   "caption": "White's knight on an outpost at e5",
+   "pieces": 19,
+   "game": "Capablanca, Jose Raul - Alekhine, Alexander",
+   "event": "St Petersburg exhibition",
+   "year": "1913"
+  }
+ ],
+ "bad-bishop": [
+  {
+   "feature": "bad-bishop",
+   "fen": "1rb1q1k1/ppppr2p/4n1p1/4Pp2/P1B4R/2Q2N2/5PPP/3R2K1 w - - 2 23",
+   "squares": [
+    "c8"
+   ],
+   "caption": "Black's bishop hemmed in by its own pawns, on c8",
+   "pieces": 24,
+   "game": "Manko, V. - Alekhine, Alexander",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "bad-bishop",
+   "fen": "r2q1r1k/pp1n2pp/1b4n1/1P1BPp2/3P1P2/B2Q2P1/P6P/R4R1K w - - 3 21",
+   "squares": [
+    "a3"
+   ],
+   "caption": "White's bishop hemmed in by its own pawns, on a3",
+   "pieces": 25,
+   "game": "Savrov - Alekhine, Alexander",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "bad-bishop",
+   "fen": "r4k1r/1bq1b3/5pp1/p2p3p/3Pp3/1B4N1/PPPQ1PPP/R3R1K1 w - - 0 23",
+   "squares": [
+    "b7"
+   ],
+   "caption": "Black's bishop hemmed in by its own pawns, on b7",
+   "pieces": 25,
+   "game": "Alekhine, Alexander - Ljubimov, T.",
+   "event": "Earl tourn",
+   "year": "1906"
+  },
+  {
+   "feature": "bad-bishop",
+   "fen": "r3k2r/ppp5/1bnp1p1p/4pb2/8/2P3P1/PP1K1PQP/n1B2B1R w kq - 0 17",
+   "squares": [
+    "c1"
+   ],
+   "caption": "White's bishop hemmed in by its own pawns, on c1",
+   "pieces": 25,
+   "game": "Alekhine, Alexander - Romaskevic",
+   "event": "Earl tourn",
+   "year": "1906"
+  }
+ ]
+}

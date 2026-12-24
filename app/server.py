@@ -13,6 +13,7 @@ import io
 import json
 from datetime import date, timedelta
 import pathlib
+import re
 import sys
 import threading
 import urllib.parse
@@ -41,21 +42,23 @@ from trainer.book import OpeningBook                             # noqa: E402
 from trainer.engine import Analyst, EngineNotFound               # noqa: E402
 from trainer.evalscale import classify, cp_to_win_pct             # noqa: E402
 from trainer import mine as mine_lib                             # noqa: E402
+from trainer.facts import speed_of                               # noqa: E402
 from trainer.mine import analyse_trace, trace_game                # noqa: E402
 from trainer.openings import PositionGraph                       # noqa: E402
-from trainer.store import Store                                  # noqa: E402
+from trainer.store import Store, database                        # noqa: E402
 
 from .games import (                                             # noqa: E402
     Sessions, legal_map, promotion_targets, state_dict,
 )
 from .jobs import Jobs                                           # noqa: E402
+from . import training                                           # noqa: E402
 from . import masters as masters_lib
 from .importer import (                                          # noqa: E402
     ImportError_, import_games, import_pgn_text, iter_pgn,
 )
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
-DB_PATH = ROOT / "data" / "trainer.duckdb"
+DB_PATH = database()
 
 APP_NAME = "Orbit"
 
@@ -103,7 +106,10 @@ class EngineHolder:
 
 engine = EngineHolder()
 _store: Store | None = None
-_graph: PositionGraph | None = None
+_graphs: dict[str, tuple[int, PositionGraph]] = {}
+_graph_lock = threading.Lock()
+_games_version = 0            # goes up whenever which games count has changed
+GRAPH_PLIES = 40
 
 
 _store_init = threading.Lock()
@@ -129,24 +135,47 @@ def get_book() -> OpeningBook:
 
 
 def invalidate_graph() -> None:
-    global _graph, _book
-    _graph = None
+    global _book, _games_version
+    _games_version += 1
+    _graphs.clear()
     _book = None
 
 
-def get_graph() -> PositionGraph:
-    """Position graph over imported games, rebuilt lazily after each import."""
-    global _graph
-    if _graph is not None:
-        return _graph
-    graph = PositionGraph(max_ply=40)
-    store = get_store()
-    rows = store.query("SELECT pgn FROM imported_games")
-    for (pgn,) in rows:
-        for game in iter_pgn(pgn):
-            graph.add_game(game)
-    _graph = graph
-    return graph
+def get_graph(player: str | None = None) -> PositionGraph:
+    """Position graph over one player's games, rebuilt lazily after each import."""
+    key = player or ""
+    # The openings page asks two questions at once and both need this. Without
+    # the lock they each build it, and each waits for the other doing so.
+    with _graph_lock:
+        while True:
+            version = _games_version
+            held = _graphs.get(key)
+            if held is not None and held[0] == version:
+                return held[1]
+            graph = PositionGraph(max_ply=GRAPH_PLIES)
+            store = get_store()
+            where, params = "", []
+            if player:
+                where, params = store.is_player("username", player)
+                where = " WHERE " + where
+            for (pgn,) in store.query("SELECT pgn FROM imported_games" + where, params):
+                graph.add_pgn(pgn)
+            # Stamped with what it was built from. Games that arrive or are left
+            # out while this runs make it old before it is finished, and round
+            # it goes again.
+            _graphs[key] = (version, graph)
+
+
+def games_arrived(player: str | None = None) -> None:
+    """New games: forget what was built from the old ones, and start again now
+    rather than when somebody is looking at an empty page."""
+    invalidate_graph()
+    if player:
+        threading.Thread(target=get_graph, args=(player,), daemon=True).start()
+
+
+app.include_router(training.build(
+    get_store, engine, jobs, get_book, games_arrived))
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +245,7 @@ class ImportPgnIn(BaseModel):
 
 class ExplorerIn(BaseModel):
     moves: list[str] = []
+    player: str | None = None
     # "" or "you" for your own games; otherwise a collection key from the
     # grandmaster library, so the same view can answer "what do I play here"
     # and "what does Alekhine play here" without a second screen.
@@ -230,21 +260,34 @@ class ExplorerIn(BaseModel):
 def status() -> dict:
     store = get_store()
     stats = store.stats()
-    players = [
-        r[0] for r in store.query(
+    profiles = [
+        {"id": r[0], "name": r[1]} for r in store.query(
+            "SELECT id, name FROM profiles ORDER BY created_at")
+    ]
+    # Names from pasted games that belong to no profile. Never the people they
+    # were played against: the list used to be everyone the miner had seen,
+    # which on a real history is a page of strangers.
+    loose = [
+        {"id": r[0], "name": r[0]} for r in store.query(
             """
-            SELECT mover_name FROM critical_nodes
-            WHERE mover_name IS NOT NULL
-            GROUP BY mover_name ORDER BY count(*) DESC LIMIT 25
-            """
-        )
+            SELECT g.username, count(*) FROM imported_games g
+            WHERE coalesce(g.username, '') <> ''
+              AND g.source NOT IN ('sample', 'seed')
+              AND NOT EXISTS (SELECT 1 FROM profile_accounts a
+                              WHERE a.username = lower(g.username))
+            GROUP BY g.username ORDER BY count(*) DESC LIMIT 12
+            """)
     ]
     imported = store.query_one("SELECT count(*) FROM imported_games")[0]
     # How much of the corpus is the bundled demo. A page that says "1 pattern"
-    # should be able to say why.
+    # should be able to say why. Both kinds: the worked examples were counted
+    # as the player's own games, and they are nobody's.
     sample = store.query_one(
-        "SELECT count(*) FROM imported_games WHERE source = 'sample'"
+        "SELECT count(*) FROM imported_games WHERE source IN ('sample', 'seed')"
     )[0]
+    players = profiles + loose
+    if not players and sample:
+        players = [{"id": "You", "name": "Demo games"}]
     return {
         "app": APP_NAME,
         "engine": engine.describe(),
@@ -894,8 +937,9 @@ def glossary_examples(motif: str, player: str | None = None, limit: int = 4) -> 
     own_goal = motif in mine_lib.SELF_INFLICTED
     where, params = ["primary_motif = ?"], [motif]
     if player:
-        where.append("lower(mover_name) = lower(?)")
-        params.append(player)
+        named, names = get_store().is_player("mover_name", player)
+        where.append(named)
+        params.extend(names)
     rows = get_store().query(
         f"""
         SELECT fen_before, move_uci, san, refutation_uci, refutation_san,
@@ -1019,9 +1063,9 @@ def openings_damage(player: str | None = None, limit: int = 20) -> dict:
 
 
 @app.get("/api/explorer/summary")
-def explorer_summary() -> dict:
+def explorer_summary(player: str | None = None) -> dict:
     """Lines you actually play, and the positions where your play diverges."""
-    graph = get_graph()
+    graph = get_graph(player)
     if not graph.nodes or graph.root is None:
         return {"empty": True, "popular": None, "best": None, "branches": []}
 
@@ -1066,7 +1110,7 @@ def explorer_summary() -> dict:
 def explorer(body: ExplorerIn) -> dict:
     """Children of the position reached by the given moves, in your own games."""
     source = (body.source or "").strip()
-    graph = get_graph() if source in ("", "you") else master_graph(source)
+    graph = get_graph(body.player) if source in ("", "you") else master_graph(source)
     board = chess.Board()
     # Kept alongside the UCIs because the book indexes its lines in SAN.
     sans: list[str] = []
@@ -1288,49 +1332,65 @@ def analyse_whole_game(game_id: str) -> dict:
     return jobs.start("review", work, total=total).to_dict()
 
 
+_TAG = re.compile(r'\[(\w+) "([^"]*)"\]')
+
+
 @app.get("/api/games")
 def list_games(player: str | None = None, limit: int = 60) -> dict:
-    """Imported games, newest first, with how many mistakes each contains."""
+    """Imported games, newest first, with how many mistakes each contains.
+
+    For one player the mistakes are that player's own. Counting both sides made
+    a game the opponent threw away look like the one most worth reviewing.
+    """
     store = get_store()
+    join, where, params, after = "n.game_id = g.game_id", "1 = 1", [], []
+    if player:
+        named, names = store.is_player("n.mover_name", player, everything=True)
+        join += f" AND {named}"
+        params += names
+        named, after = store.is_player("g.username", player, everything=True)
+        where = named
     rows = store.query(
-        """
+        f"""
         SELECT g.game_id, g.source, g.username, g.played_at, g.pgn, g.eco, g.opening,
                count(n.ply) FILTER (WHERE n.severity IN ('mistake', 'blunder'))
         FROM imported_games g
-        LEFT JOIN critical_nodes n ON n.game_id = g.game_id
+        LEFT JOIN critical_nodes n ON {join}
+        WHERE {where}
         GROUP BY g.game_id, g.source, g.username, g.played_at, g.pgn, g.eco, g.opening
         ORDER BY g.played_at DESC
         LIMIT ?
         """,
-        [max(1, min(200, limit))],
+        [*params, *after, max(1, min(500, limit))],
     )
+    total = store.query_one(
+        f"SELECT count(*) FROM imported_games g WHERE {where}", after)[0]
 
     out = []
     for game_id, source, username, played_at, pgn, eco, opening, errors in rows:
-        game = next(iter_pgn(pgn), None)
-        if game is None:
-            continue
-        white = game.headers.get("White", "?")
-        black = game.headers.get("Black", "?")
-        if player and player.lower() not in (white.lower(), black.lower()):
+        # The tags are all this list shows, and reading only those is what makes
+        # a few hundred games quick to list.
+        tags = dict(_TAG.findall(pgn[:pgn.find("\n\n")] if "\n\n" in pgn else pgn))
+        if not tags:
             continue
         out.append({
             "gameId": game_id,
             "source": source,
             "eco": eco,
             # Our own ECO lookup, falling back to whatever the source claimed.
-            "opening": opening or game.headers.get("Opening", ""),
+            "opening": opening or tags.get("Opening", ""),
             "playedAt": played_at,
-            "white": white,
-            "black": black,
-            "result": game.headers.get("Result", "*"),
+            "white": tags.get("White", "?"),
+            "black": tags.get("Black", "?"),
+            "result": tags.get("Result", "*"),
+            "speed": speed_of(tags.get("TimeControl", "")),
             "mistakes": int(errors or 0),
         })
-    return {"games": out}
+    return {"games": out, "total": int(total or 0)}
 
 
 @app.get("/api/games/{game_id}")
-def review_game(game_id: str) -> dict:
+def review_game(game_id: str, player: str | None = None) -> dict:
     """One stored game unrolled: every ply with its evaluation and mistakes."""
     store = get_store()
     row = store.query_one(
@@ -1366,6 +1426,9 @@ def review_game(game_id: str) -> dict:
         "gameId": game_id,
         "white": trace.white,
         "black": trace.black,
+        # Which side the reader played, so the board can face the right way.
+        "you": next((side for side, name in (("white", trace.white), ("black", trace.black))
+                     if player and name.lower() in store.names(player, everything=True)), None),
         "result": game.headers.get("Result", "*"),
         "playedAt": game.headers.get("UTCDate") or game.headers.get("Date", ""),
         "opening": row[3] or game.headers.get("Opening", ""),
@@ -1541,196 +1604,6 @@ def set_lesson(body: LessonIn) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# coach
-# ---------------------------------------------------------------------------
-
-# What each recommendation needs before it is allowed to speak. Stated as data
-# rather than buried in branches, because the honesty of this page rests on it.
-COACH_EVIDENCE = {
-    "pattern-weakest": "four or more answered cards on one pattern",
-    "pattern-costliest": "a shape that has cost you something in two games",
-    "opening": "three games in one opening",
-    "clock": "five mistakes made under thirty seconds",
-    "endgames": "one endgame played out",
-}
-
-
-def _focus(**kwargs) -> dict:
-    kwargs.setdefault("evidence", [])
-    kwargs.setdefault("actions", [])
-    return kwargs
-
-
-@app.get("/api/coach")
-def coach(player: str | None = None) -> dict:
-    """Three things to work on, ranked, each with the numbers behind it."""
-    store = get_store()
-    stats = store.stats()
-    imported = store.query_one("SELECT count(*) FROM imported_games")[0] or 0
-    sample = store.query_one(
-        "SELECT count(*) FROM imported_games WHERE source = 'sample'"
-    )[0] or 0
-
-    focus: list[dict] = []
-    unavailable: list[dict] = []
-
-    def cannot(key: str) -> None:
-        unavailable.append({"id": key, "need": COACH_EVIDENCE[key]})
-
-    # -- the corpus itself ---------------------------------------------------
-    own = int(imported) - int(sample)
-    if own < 20:
-        focus.append(_focus(
-            id="import", weight=1000 + (20 - own) * 100,
-            title="Import your own games",
-            why="Everything else here is built from your games, and there are "
-                f"{own} of them. Two hundred is where the patterns start being "
-                "about you rather than about chance.",
-            evidence=[f"{own} of your own games, {int(sample)} bundled samples"],
-            actions=[{"label": "Import games", "href": "#/import"}],
-        ))
-
-    # -- what you keep failing ----------------------------------------------
-    hardest = [r for r in store.hardest_patterns(player=player, limit=8) if (r[1] or 0) >= 4]
-    if hardest:
-        pattern, seen, solved, rate = hardest[0]
-        focus.append(_focus(
-            id="pattern-weakest", weight=600 + (100 - float(rate or 0)) * (seen or 0),
-            title=f"Drill: {pattern}",
-            why="This is the shape you answer worst, and a low pass rate on a "
-                "pattern you have seen repeatedly is the clearest signal in the "
-                "app that something is genuinely not understood.",
-            evidence=[f"{int(rate or 0)}% solved, {solved} of {seen} attempts"],
-            actions=[
-                {"label": "Drill this pattern",
-                 "href": "#/drills?pattern=" + urllib.parse.quote(pattern)},
-                {"label": "See where it happens", "href": "#/patterns"},
-            ],
-        ))
-    else:
-        cannot("pattern-weakest")
-
-    # -- what costs the most, whether or not you have drilled it -------------
-    costly = store.top_patterns(player=player, limit=3, min_occurrences=2)
-    if costly:
-        top = costly[0]
-        already = any(f["id"] == "pattern-weakest" and top.pattern in f["title"]
-                      for f in focus)
-        if not already:
-            warning = float(top.avg_warning_plies or 0)
-            actions = [{"label": "Drill this pattern",
-                        "href": "#/drills?pattern=" + urllib.parse.quote(top.pattern)}]
-            why = ("The most expensive recurring shape in your games, measured "
-                   "by total win probability lost rather than by how often it "
-                   "happens.")
-            if warning >= 1.5:
-                why += (f" It announces itself about {warning:.0f} plies early -- "
-                        "study the move that sets it up, not the tactic that "
-                        "finishes it.")
-            focus.append(_focus(
-                id="pattern-costliest", weight=300 + float(top.total_cost or 0),
-                title=f"Understand: {top.setup_label or top.pattern}",
-                why=why,
-                evidence=[
-                    f"{top.occurrences} occurrences across {top.games} games",
-                    f"{float(top.total_cost or 0):.0f} win% lost in total",
-                ],
-                actions=actions,
-            ))
-    else:
-        cannot("pattern-costliest")
-
-    # -- the opening it keeps happening in -----------------------------------
-    openings = [o for o in store.openings_by_damage(player=player, limit=6)
-                if (o[2] or 0) >= 3]
-    if openings:
-        name, eco, games, mistakes, damage, blunders = openings[0][:6]
-        per = float(damage or 0) / max(1, int(games or 1))
-        focus.append(_focus(
-            id="opening", weight=200 + per * 5,
-            title=f"Opening: {name}",
-            why="The opening your mistakes happen in most. Walking the line "
-                "until the position where your games diverge is usually faster "
-                "than drilling the tactics it produces.",
-            evidence=[f"{int(games)} games, {int(mistakes or 0)} mistakes, "
-                      f"{per:.0f} win% lost per game"],
-            actions=[
-                {"label": "Explore the line", "href": "#/openings"},
-                {"label": "Quiz the theory", "href": "#/openings"},
-            ],
-        ))
-    else:
-        cannot("opening")
-
-    # -- the clock -----------------------------------------------------------
-    clock = store.time_pressure_split(player=player)
-    if clock.get("rushed", 0) >= 5 and clock.get("calm", 0) >= 5:
-        ratio = clock["rushedCost"] / clock["calmCost"] if clock["calmCost"] else 0
-        if ratio >= 1.3:
-            focus.append(_focus(
-                id="clock", weight=250 + (ratio - 1) * 200,
-                title="Your mistakes are a clock problem",
-                why="Errors made with under thirty seconds cost markedly more "
-                    "than the rest. That is a time-management gap, and tactics "
-                    "training does not close it -- playing slower does.",
-                evidence=[
-                    f"{clock['rushedCost']} win% lost per rushed mistake, "
-                    f"{clock['calmCost']} otherwise",
-                    f"{clock['rushed']} rushed mistakes, {clock['calm']} unhurried",
-                ],
-                actions=[{"label": "See the games", "href": "#/review"}],
-            ))
-    else:
-        cannot("clock")
-
-    # -- endgames ------------------------------------------------------------
-    tried = store.query_one(
-        "SELECT count(*) FROM drill_log WHERE pattern LIKE 'Endgame:%'"
-        + (" AND lower(player) = lower(?)" if player else ""),
-        [player] if player else [],
-    )[0] or 0
-    if not tried:
-        focus.append(_focus(
-            id="endgames", weight=180,
-            title="Play one endgame out",
-            why="Eleven positions with known results, none of them attempted. "
-                "These are the cheapest half-points in chess and the only part "
-                "of the game where memorising the answer is the correct "
-                "strategy.",
-            evidence=["0 of 11 theoretical endgames played"],
-            actions=[{"label": "Open the endgames", "href": "#/endgames"}],
-        ))
-
-    # -- what is actually due right now --------------------------------------
-    queue = drill_lib.queue_stats(store, player=player)
-    waiting = int(queue.get("due", 0)) + int(queue.get("new", 0))
-    if waiting:
-        focus.append(_focus(
-            id="due", weight=400 + waiting * 4,
-            title=f"Answer the {waiting} cards waiting",
-            why="Scheduling only works if the cards get answered on the day "
-                "they come back. This is the least interesting item here and "
-                "the one that does the most.",
-            evidence=[f"{queue.get('due', 0)} due, {queue.get('new', 0)} never seen"],
-            actions=[{"label": "Start drilling", "href": "#/drills"}],
-        ))
-
-    focus.sort(key=lambda f: -f["weight"])
-    return {
-        "player": player,
-        "queue": queue,
-        "corpus": {
-            "games": int(imported), "sample": int(sample), "own": own,
-            "mistakes": stats.get("nodes", 0), "patterns": stats.get("patterns", 0),
-        },
-        # Three. A coach that hands you nine things has handed you none.
-        "focus": focus[:3],
-        "later": focus[3:],
-        "unavailable": unavailable,
-    }
-
-
-# ---------------------------------------------------------------------------
 # endgames
 # ---------------------------------------------------------------------------
 
@@ -1890,8 +1763,7 @@ def master_graph(player: str) -> PositionGraph:
         return graph
     graph = PositionGraph(max_ply=40)
     for pgn in get_store().master_pgns(player):
-        for game in iter_pgn(pgn):
-            graph.add_game(game)
+        graph.add_pgn(pgn)
     _master_graphs[player] = graph
     return graph
 
@@ -2091,9 +1963,9 @@ class StarIn(BaseModel):
 
 
 @app.get("/api/stars")
-def list_stars(limit: int = 100) -> dict:
+def list_stars(limit: int = 100, player: str | None = None) -> dict:
     out = []
-    for kind, game_id, ply, label, note, at, opening, played_at, pgn in get_store().stars(limit=limit):
+    for kind, game_id, ply, label, note, at, opening, played_at, pgn in get_store().stars(limit, player):
         # Player names live in the PGN headers, not in a column -- the same
         # place /api/games reads them from.
         game = next(iter_pgn(pgn), None) if pgn else None
@@ -2163,8 +2035,9 @@ def _export_rows(player: str | None) -> list[tuple]:
     store = get_store()
     where, params = "pattern IS NOT NULL", []
     if player:
-        where += " AND lower(mover_name) = lower(?)"
-        params.append(player)
+        named, names = store.is_player("mover_name", player)
+        where += f" AND {named}"
+        params.extend(names)
     return store.query(
         f"""
         SELECT game_id, ply, move_number,

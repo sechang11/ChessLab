@@ -93,7 +93,7 @@ MODULES: tuple[Module, ...] = (
                       "Let the miner finish before reading anything."),
                 check="Patterns shows shapes with three or more occurrences.",
                 minutes=20,
-                links=({"label": "Import games", "href": "#/import"},),
+                links=({"label": "Link an account", "href": "#/profile"},),
             ),
             Lesson(
                 id="read-coach",

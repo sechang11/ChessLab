@@ -21,8 +21,9 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator
 
 import chess
-import chess.engine
 import chess.pgn
+
+from trainer.pipeline import annotate_evals
 
 USER_AGENT = "orbit-trainer/0.1 (personal training tool)"
 TIMEOUT = 30
@@ -37,14 +38,18 @@ _LICHESS_LINK = re.compile(
 )
 _BARE_ID = re.compile(r"^[A-Za-z0-9]{8}$")
 CHESSCOM_ARCHIVES = "https://api.chess.com/pub/player/{user}/games/archives"
+CHESSCOM_PLAYER = "https://api.chess.com/pub/player/{user}"
+CHESSCOM_STATS = "https://api.chess.com/pub/player/{user}/stats"
+LICHESS_PLAYER = "https://lichess.org/api/user/{user}"
+
+SOURCES = ("lichess", "chesscom")
+# What an account name can look like on either site. Checked before it goes
+# anywhere near a URL.
+USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,29}$")
 
 # Pasting a whole database would just time out the request.
 MAX_PASTE_BYTES = 8_000_000
 MAX_PASTE_GAMES = 500
-
-# Mirrors trainer.evalscale; kept local so this module stays import-light.
-MATE_SCORE = 10_000
-MATE_THRESHOLD = 9_000
 
 
 class ImportError_(RuntimeError):
@@ -80,7 +85,8 @@ class ImportResult:
         }
 
 
-def _open(url: str, accept: str = "application/json"):
+def _open(url: str, accept: str = "application/json",
+          missing: str = "No such user, or their games are private."):
     request = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": accept}
     )
@@ -88,12 +94,111 @@ def _open(url: str, accept: str = "application/json"):
         return urllib.request.urlopen(request, timeout=TIMEOUT)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            raise ImportError_("No such user, or their games are private.") from exc
+            raise ImportError_(missing) from exc
         if exc.code == 429:
             raise ImportError_("Rate limited. Wait a minute and try again.") from exc
         raise ImportError_(f"Server returned HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
         raise ImportError_(f"Could not reach the server: {exc.reason}") from exc
+
+
+def clean_account(source: str, username: str) -> tuple[str, str]:
+    """A usable (source, username), or a message saying what is wrong with it."""
+    source = source.lower().replace("chess.com", "chesscom").strip()
+    if source not in SOURCES:
+        raise ImportError_("Choose Lichess or Chess.com.")
+    # People paste the address of their profile page, which is a fair guess.
+    name = username.strip().rstrip("/").split("/")[-1].lstrip("@")
+    if not USERNAME.match(name):
+        raise ImportError_(f"\u201c{username.strip()[:40]}\u201d does not look like a username.")
+    return source, name
+
+
+def look_up(source: str, username: str) -> dict:
+    """What a site says publicly about an account: its spelling and its ratings.
+
+    Read before linking, so a typo is caught while it is still a typo.
+    """
+    source, name = clean_account(source, username)
+    quoted = urllib.parse.quote(name if source == "lichess" else name.lower())
+    ratings: dict[str, dict] = {}
+    if source == "lichess":
+        with _open(LICHESS_PLAYER.format(user=quoted)) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        if data.get("disabled"):
+            raise ImportError_(f"{name} is a closed account on Lichess.")
+        for key in ("bullet", "blitz", "rapid", "classical", "puzzle"):
+            perf = (data.get("perfs") or {}).get(key) or {}
+            if perf.get("games"):
+                ratings[key] = {"rating": perf.get("rating"), "games": perf["games"]}
+        return {"source": source, "username": data.get("username") or name,
+                "ratings": ratings, "flagged": bool(data.get("tosViolation"))}
+
+    with _open(CHESSCOM_PLAYER.format(user=quoted)) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    with _open(CHESSCOM_STATS.format(user=quoted)) as response:
+        stats = json.loads(response.read().decode("utf-8"))
+    for key in ("bullet", "blitz", "rapid"):
+        perf = stats.get(f"chess_{key}") or {}
+        record = perf.get("record") or {}
+        games = sum(record.get(k, 0) for k in ("win", "loss", "draw"))
+        if games:
+            ratings[key] = {"rating": (perf.get("last") or {}).get("rating"), "games": games}
+    puzzles = ((stats.get("tactics") or {}).get("highest") or {}).get("rating")
+    if puzzles:
+        ratings["puzzle"] = {"rating": puzzles, "games": None}
+    # The address keeps the capitals the player chose; the username field does not.
+    shown = (data.get("url") or "").rstrip("/").split("/")[-1]
+    return {"source": source,
+            "username": shown if shown.lower() == name.lower() else name,
+            "ratings": ratings, "flagged": "fair_play" in str(data.get("status", ""))}
+
+
+def account_games(
+    source: str, username: str, max_games: int = 200, since: float | None = None
+) -> list[chess.pgn.Game]:
+    """An account's rated blitz and slower games, newest first.
+
+    Bullet is left out. It is most of what many people play and very little of
+    it is about chess: mined together, the scrambles bury everything else.
+    ``since`` is a timestamp, and makes "sync" mean "what I played today".
+    """
+    source, name = clean_account(source, username)
+    max_games = max(1, min(max_games, 1000))
+    if source == "lichess":
+        query = {"max": max_games, "evals": "true", "clocks": "true", "opening": "true",
+                 "rated": "true", "perfType": "blitz,rapid,classical"}
+        if since:
+            query["since"] = int(since * 1000) + 1000
+        url = f"{LICHESS_GAMES.format(user=urllib.parse.quote(name))}?{urllib.parse.urlencode(query)}"
+        with _open(url, accept="application/x-chess-pgn") as response:
+            blob = response.read().decode("utf-8", errors="replace")
+        return [g for g in iter_pgn(blob) if has_moves(g)]
+
+    with _open(CHESSCOM_ARCHIVES.format(user=urllib.parse.quote(name.lower()))) as response:
+        months = json.loads(response.read().decode("utf-8")).get("archives", [])
+    out: list[chess.pgn.Game] = []
+    for month in reversed(months):
+        if not month.startswith("https://api.chess.com/pub/player/"):
+            continue
+        with _open(month) as response:
+            entries = json.loads(response.read().decode("utf-8")).get("games", [])
+        older = False
+        for entry in sorted(entries, key=lambda e: -(e.get("end_time") or 0)):
+            if since and (entry.get("end_time") or 0) <= since + 1:
+                older = True
+                break
+            if (entry.get("rules") != "chess" or not entry.get("rated")
+                    or entry.get("time_class") not in ("blitz", "rapid")):
+                continue
+            game = next(iter_pgn(entry.get("pgn") or ""), None)
+            if game is not None and has_moves(game):
+                out.append(game)
+            if len(out) >= max_games:
+                return out
+        if older:
+            break
+    return out
 
 
 def fetch_lichess(username: str, max_games: int = 200, rated_only: bool = True) -> str:
@@ -152,7 +257,8 @@ def lichess_game_id(text: str) -> str | None:
 def fetch_lichess_game(game_id: str) -> str:
     """One game by id, with evaluations if it has been analysed."""
     url = f"{LICHESS_ONE.format(game_id=game_id)}?evals=true&clocks=true&opening=true"
-    with _open(url, accept="application/x-chess-pgn") as response:
+    with _open(url, accept="application/x-chess-pgn",
+               missing="Lichess has no game at that link.") as response:
         return response.read().decode("utf-8", errors="replace")
 
 
@@ -166,28 +272,6 @@ def fetch(source: str, username: str, max_games: int = 200) -> str:
     if source in ("chesscom", "chess.com"):
         return fetch_chesscom(username, max_games)
     raise ImportError_(f"Unknown source {source!r}.")
-
-
-def annotate_evals(game: chess.pgn.Game, evals: list[int | None]) -> None:
-    """Write engine evaluations back into the game as ``[%eval ...]`` comments.
-
-    Once we have paid to evaluate a game, the numbers belong in the stored PGN.
-    That makes the record self-describing: the review screen and the opening
-    explorer both rebuild from it with no second engine pass, and re-importing
-    the same game later costs nothing.
-    """
-    for index, node in enumerate(game.mainline()):
-        if index >= len(evals):
-            break
-        cp = evals[index]
-        if cp is None:
-            continue
-        if abs(cp) >= MATE_THRESHOLD:
-            moves = max(1, MATE_SCORE - abs(cp))
-            score = chess.engine.Mate(moves if cp > 0 else -moves)
-        else:
-            score = chess.engine.Cp(int(cp))
-        node.set_eval(chess.engine.PovScore(score, chess.WHITE))
 
 
 def has_moves(game: chess.pgn.Game) -> bool:

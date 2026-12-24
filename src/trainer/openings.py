@@ -8,6 +8,7 @@ pooled rather than split across two branches of a move-order trie.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -18,6 +19,9 @@ import chess.polyglot
 # Openings stop being openings somewhere around here.
 DEFAULT_MAX_PLY = 30
 
+_RESULT = re.compile(r'\[Result "([^"]*)"\]')
+_COMMENT = re.compile(r"\{[^}]*\}")
+
 RESULT_SCORE = {"1-0": (1.0, 0.0), "0-1": (0.0, 1.0), "1/2-1/2": (0.5, 0.5)}
 
 
@@ -26,13 +30,24 @@ class NodeStats:
     """Aggregate record of one position across every game that reached it."""
 
     key: int
-    epd: str
     games: int = 0
     white_score: float = 0.0        # sum of White's result, 1 / 0.5 / 0
     first_ply: int = 10_000
     # One route that reaches this position. A node can be arrived at many ways;
     # keeping the shortest lets the explorer navigate to it without searching.
     path: tuple[str, ...] = ()
+
+    @property
+    def epd(self) -> str:
+        """The position itself, replayed from the route rather than stored.
+
+        Writing it down for every node was a third of the cost of building the
+        graph, and a graph of ten thousand positions gets asked for one or two.
+        """
+        board = chess.Board()
+        for uci in self.path:
+            board.push(chess.Move.from_uci(uci))
+        return board.epd()
 
     @property
     def white_pct(self) -> float:
@@ -92,13 +107,10 @@ class PositionGraph:
 
     # -- construction ------------------------------------------------------
 
-    def _touch(
-        self, board: chess.Board, ply: int, path: tuple[str, ...] = ()
-    ) -> NodeStats:
-        key = chess.polyglot.zobrist_hash(board)
+    def _touch(self, key: int, ply: int, path: tuple[str, ...] = ()) -> NodeStats:
         node = self.nodes.get(key)
         if node is None:
-            node = NodeStats(key=key, epd=board.epd(), path=path)
+            node = NodeStats(key=key, path=path)
             self.nodes[key] = node
         elif len(path) < len(node.path) or not node.path:
             node.path = path
@@ -107,46 +119,72 @@ class PositionGraph:
 
     def add_game(self, game: chess.pgn.Game) -> bool:
         """Fold one game into the graph. Returns False if the result is unusable."""
-        scores = RESULT_SCORE.get(game.headers.get("Result", "*"))
+        # Opening statistics only mean anything from the standard start; a game
+        # set up from a custom FEN would seed a tree nothing else can reach.
+        if game.board().epd() != chess.Board().epd():
+            return False
+        return self.add_moves((m.move for m in game.mainline()),
+                              game.headers.get("Result", "*"))
+
+    def add_pgn(self, pgn: str) -> bool:
+        """The same, straight from the text of one game.
+
+        Only the first moves matter here, and reading them alone skips parsing
+        the clocks, the evaluations and the forty moves after them. On a history
+        of a thousand games that is most of the wait.
+        """
+        tags, _, body = pgn.partition("\n\n")
+        if "[SetUp " in tags or "[FEN " in tags:
+            return False
+        result = _RESULT.search(tags)
+        board, moves = chess.Board(), []
+        for token in _COMMENT.sub(" ", body).split():
+            san = token.rsplit(".", 1)[-1]
+            if not san or san in RESULT_SCORE or san == "*" or san[0] == "$":
+                continue
+            try:
+                move = board.push_san(san)
+            except ValueError:
+                break                     # a variation or a typo: stop, keep the rest
+            moves.append(move)
+            if len(moves) >= self.max_ply:
+                break
+        return bool(moves) and self.add_moves(moves, result.group(1) if result else "*")
+
+    def add_moves(self, moves, result: str) -> bool:
+        scores = RESULT_SCORE.get(result)
         if scores is None:
             return False
         white_score, _ = scores
 
-        board = game.board()
-        # Opening statistics only mean anything from the standard start; a game
-        # set up from a custom FEN would seed a tree nothing else can reach.
-        if board.epd() != chess.Board().epd():
-            return False
+        board = chess.Board()
+        # One hash per position, carried forward. It used to be worked out three
+        # times: as the end of one move, the start of the next, and the edge
+        # between them.
+        key = chess.polyglot.zobrist_hash(board)
         if self.root is None:
-            self.root = chess.polyglot.zobrist_hash(board)
-
-        node = self._touch(board, 0)
+            self.root = key
+        node = self._touch(key, 0)
         node.games += 1
         node.white_score += white_score
 
         walked: tuple[str, ...] = ()
-        for ply, move in enumerate(m.move for m in game.mainline()):
+        for ply, move in enumerate(moves):
             if ply >= self.max_ply:
                 break
-            parent_key = chess.polyglot.zobrist_hash(board)
-            san = board.san(move)
+            uci = move.uci()
+            edge = self.edges.get((key, uci))
+            san = board.san(move) if edge is None else edge.san
             board.push(move)
-            walked = walked + (move.uci(),)
-            child = self._touch(board, ply + 1, walked)
+            walked = walked + (uci,)
+            parent, key = key, chess.polyglot.zobrist_hash(board)
+            child = self._touch(key, ply + 1, walked)
             child.games += 1
             child.white_score += white_score
-
-            edge_key = (parent_key, move.uci())
-            edge = self.edges.get(edge_key)
             if edge is None:
-                edge = EdgeStats(
-                    parent=parent_key,
-                    child=chess.polyglot.zobrist_hash(board),
-                    uci=move.uci(),
-                    san=san,
-                )
-                self.edges[edge_key] = edge
-                self._children[parent_key].append(edge)
+                edge = EdgeStats(parent=parent, child=key, uci=uci, san=san)
+                self.edges[(parent, uci)] = edge
+                self._children[parent].append(edge)
             edge.games += 1
             edge.white_score += white_score
         return True

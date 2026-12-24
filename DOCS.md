@@ -16,14 +16,6 @@ winget install --id Stockfish.Stockfish
 ```
 
 ```powershell
-python scripts/fetch_reference.py
-```
-
-```powershell
-python scripts/seed.py --reset
-```
-
-```powershell
 python run.py
 ```
 
@@ -38,9 +30,10 @@ If it stays red, see [Troubleshooting](#troubleshooting).
 | --- | --- |
 | `pip install` | python-chess, DuckDB, FastAPI, uvicorn |
 | Stockfish | Analysis, opponents, mining games without evaluations, engine-graded drills |
-| `fetch_reference.py` | 3,810 opening names, 0.4 MB. Optional but cheap |
-| `seed.py` | Worked examples so the app is not empty on arrival |
 | `run.py` | Starts the server |
+
+To look around before linking an account, `python scripts/seed.py` adds worked
+examples and sample games. Run it while Orbit is stopped.
 
 You do **not** need to train a network. Stockfish ships with its NNUE weights
 and is stronger than anything you would produce; the app needs an oracle and one
@@ -50,11 +43,14 @@ already exists.
 
 ## The first thing to do
 
-Import your own games. Everything in Orbit is built from your mistakes, so
-until there is a real corpus you are looking at synthetic demonstration data.
+Link the accounts you play on. Home asks for them the first time you open Orbit:
+type a Lichess or Chess.com username, or both, and press **Link and read my
+games**. The games are public, so there is no password to give.
 
-**Import games → From a site**, enter your Lichess or Chess.com username, and
-start with 100 games. It runs in the background with progress and a stop button.
+It reads your latest 200 rated blitz and slower games, newest first, and you can
+stop whenever you like. After that, **Coach** has a plan for today.
+
+No account? **Try it without an account** trains on a starter set of positions.
 
 ### The one thing that catches everyone out
 
@@ -65,9 +61,9 @@ A game can only be mined if it has **evaluations**, from one of two places:
 - **From your local Stockfish**, worked out at import time.
 
 With neither, games are stored for the opening explorer but no mistakes come out
-of them — and the import tells you so rather than pretending it worked.
+of them, and the page says so rather than pretending it worked.
 
-With Stockfish installed this is a non-issue: anything imports.
+With Stockfish installed this is a non-issue: anything can be read.
 
 ---
 
@@ -128,16 +124,72 @@ is kept per machine, not per analysed player.
 
 ### Coach — start here
 
-Three things to work on, ranked, each with the numbers behind it and a button
-into the part of the app that addresses it. Everything is computed from your own
-games; none of it is general advice.
+What to do today, what is costing you the most, and whether any of it is
+working. All of it comes from your own recent games. The diagnosis needs twenty
+rated games, blitz or slower, and reads the latest 300.
 
-Read the bottom of the page too. **Not enough evidence yet** lists the things
-worth saying that cannot yet be said honestly — "which opening to study" needs
-three games in one opening, "whether the clock is the problem" needs five
-mistakes made under thirty seconds. A recommendation appears only once it has
-cleared its threshold, so a short list means a small corpus rather than a
-healthy one.
+**Today's session** fills 30, 60 or 90 minutes and ticks itself off as you go.
+Playing days and study days take turns:
+
+| | An hour on a playing day | An hour on a study day |
+| --- | --- | --- |
+| 1 | A set of critical moments | A set of critical moments |
+| 2 | One slow game, 10+5 or longer, on your usual site | Guess through a master game |
+| 3 | Review it before the engine does | Play an ending out |
+| 4 | | Ten cards from your own mistakes |
+
+Which kind of day it is depends on what you did last, not on the calendar, so
+every other day works as well as every day. A week without a slow game always
+makes the next day a playing day.
+
+**What to fix** is at most three things, most expensive first. The cost is in
+points per 100 games, and every mistake is counted once, so something small in
+every game can be compared with a disaster once a month. Your opponents' numbers
+sit beside yours: they play at your level, so they show what is normal.
+
+An opening is only blamed when it scores below what the two ratings predicted,
+over at least 30 games, by more than luck explains. Being the one you always
+play is not evidence against it. **How each opening scores**, near the bottom,
+lists them all.
+
+**Is it working?** shows the same measurements before you started here and since,
+next to your opponents'. The middle column appears after five games and means
+something after about twenty.
+
+**The path** is four stages, each with a target you can see:
+
+1. **See it in training.** Find 70% of critical positions, with false alarms on
+   no more than 35% of the quiet ones.
+2. **See it in your games.** Take a third of the chances you now miss, and make a
+   third fewer big blunders than when you started.
+3. **Bring won games home.** Win 90% of winning positions, and play all eleven
+   endings to the result they should give.
+4. **Understand your positions.** No opening scoring below your level, and less
+   than 5 win% given away per move in Study.
+
+### Critical moments
+
+A puzzle tells you there is something to find. A game does not, and that is where
+most chances are missed. Here your opponent has just moved, and the first
+question is whether it matters.
+
+1. **Something's here** or **Nothing special** — <kbd>1</kbd> or <kbd>2</kbd>.
+2. Play your move on the board.
+3. See what their move changed, your winning chances after each good move, and
+   what you played in the game.
+
+A set is twelve positions from your own games: chances an opponent gave you,
+moments where a natural move loses, and four to six where nothing was happening.
+Noticing everything is as useless as noticing nothing, so **found** and **false
+alarms** are always shown together.
+
+"Something" has a definition: the best move is at least 12 win% better than the
+fourth best. In a quiet position the top four are within 4. Anything between the
+two is left out, because it has no clear answer.
+
+A position you miss comes back after two days. One you find comes back after
+nine, then thirty, then not at all. Only your first answer to a position counts
+toward the percentages; getting it right the second time means you remembered it.
 
 ### Drills
 
@@ -161,6 +213,9 @@ than what you played.
 - The **reveal** is a board switcher: the setup move, your turn, what you
   played, and the refutation landing. Watching the knight arrive beats reading
   "royal fork".
+- **At most fifteen new cards a day.** A few hundred games leave hundreds of
+  mistakes waiting, and a queue that long is one nobody starts. Cards that are
+  due come first; **For later** counts what is still behind them.
 - Cards are scheduled by SM-2. When nothing is due you are told so — that is
   the schedule working. **Drill ahead anyway** is there if you want more.
 - Each card says **which move of the game** it is, **how many times you have
@@ -194,7 +249,14 @@ Every game you have imported, worst first by number of real mistakes. The
 and the filter above the table matches player, opening name, ECO code, date and
 result at once.
 
-Walk a whole game with the evaluation graph beside it.
+**Your judgement first.** The first time you open an analysed game, the engine's
+opinion is hidden: no scores, no marks, no graph. Step through it, stop where you
+think it turned and say who stood better there, then press **Show the engine's
+verdict**. You see how many of those judgements it agrees with and how many of
+the turning points you had stopped at. A link to one particular move skips this,
+because you are looking something up.
+
+After that you walk the whole game with the evaluation graph beside it.
 
 - Mistakes are marked in the move list (`?!` `?` `??`) and as dots on the graph.
 - Quiet **setup moves** are circled — those are the ones worth studying, and
@@ -334,6 +396,9 @@ trustworthy, because without tablebases the engine keeps a material bonus in
 positions it cannot win. Three of the first eleven entries were wrong when
 written and the verifier caught all three.
 
+Results are saved, and the Coach path counts how many of the eleven you have
+played right.
+
 The engine toolbar sits beside the idea with both switches off, because the
 result is the test. Turn on **Best moves** to see the technique before you try
 it, or **Evaluation** to watch the score while you play it out.
@@ -386,7 +451,9 @@ studied player's moves you are asked what they played.
   that actually arose.
 
 The score kept is **win percentage given away per move**, not how often you
-matched. Matching a world champion is not the target.
+matched. Matching a world champion is not the target. **Show me** plays the move
+without counting it, and after five choices **Stop here** ends early and keeps
+the score.
 
 ### Glossary
 
@@ -418,26 +485,46 @@ against, so its examples rest on the detector alone and the panel says so.
 
 Rebuild the examples with `python scripts/build_examples.py`.
 
-### Import games
+### Profile
 
-Three ways in:
+Who is training, and which accounts are theirs.
 
-1. **From a site** — Lichess or Chess.com by username.
-2. **Paste PGN** — one game or many. Also accepts a **Lichess link**
-   (`lichess.org/xxxxxxxx`, or just the id) and fetches it for you.
-3. **From a file** — `python scripts/import_pgn.py my-games.pgn --username You`
+- **Link account** — a Lichess or Chess.com username. Link as many as you like;
+  together they count as one player.
+- **Read my games**, later **Bring in new games** — the first time, up to 200 of
+  the latest rated blitz and slower games from each account; after that, whatever
+  is new. Bullet is left out. **Stop here** keeps what has been read, and the
+  next read picks up the rest.
+- **Count these games** — untick it to keep an account linked but out of your
+  numbers, cards and positions. An account its site has marked for breaking the
+  rules starts unticked.
+- **Leave out the latest games** — for when a friend borrowed the account, or
+  you were playing for fun. Those games stay in Review and out of everything
+  that trains you, and whatever you play next counts as usual.
+- **Usual session** — 30, 60 or 90 minutes.
+- **People using Orbit here** — everyone has their own accounts, results and
+  plan. Switch here, or with **Training as** at the bottom of the sidebar.
+- **Remove** deletes a person's training results. Their games stay.
 
-The sidebar on this page answers the three questions that decide whether an
-import produces anything:
+### Paste PGN
 
-- **In your corpus** — games, mistakes found, patterns, players. If mistakes is
-  zero after an import, the next two panels say why.
-- **Engine** — green means games without embedded evaluations get analysed here.
-  Red means only games that already carry evaluations can be mined, which rules
-  out every Chess.com export.
-- **Opening names** — the ECO list, 0.4 MB. Without it nothing can be named:
-  no opening column in Review, no Book panel, no repertoire quiz. **Fetch
-  opening names** does it in place, and names every game already imported.
+For games that do not come from a linked account: a tournament game, another
+site, or an export from a site this computer cannot reach.
+
+- Paste one game or many, or a **Lichess link** (`lichess.org/xxxxxxxx`).
+- Games one of your linked accounts played are recognised and counted exactly as
+  if they had been read from the site. For anything else, type the name you used.
+- Bigger files go through
+  `python scripts/import_pgn.py my-games.pgn --username You`.
+
+The panels on the right answer what decides whether games produce anything:
+
+- **In your corpus** — games, mistakes found, patterns, players.
+- **Engine** — green means games without evaluations are analysed here. Red means
+  only games that already carry them can be mined, which rules out every
+  Chess.com export.
+- **Opening names** — the ECO list, 0.4 MB. Orbit fetches it the first time it
+  reads your games; **Refresh names** does it again.
 
 ---
 
@@ -497,6 +584,7 @@ stepping back and forth is instant and a transposition is only scored once.
 | Anywhere | <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> search · <kbd>Esc</kbd> close |
 | The board | <kbd>Tab</kbd> to focus · arrows move the cursor · <kbd>Enter</kbd> pick up and put down · <kbd>Esc</kbd> cancel |
 | Drills | <kbd>H</kbd> hint · <kbd>A</kbd> answer · <kbd>N</kbd> skip · <kbd>Enter</kbd> got it · <kbd>F</kbd> flip |
+| Critical moments | <kbd>1</kbd> something's here · <kbd>2</kbd> nothing special · <kbd>Enter</kbd> next |
 | Review, Analysis, Openings | <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Home</kbd> <kbd>End</kbd> jump |
 
 The board is a real focus target with a screen-reader live region, so a move can
@@ -531,14 +619,15 @@ Everything here is stored in your browser, per device.
 | Command | What it does |
 | --- | --- |
 | `python run.py` | Start the app. `--port`, `--reload` |
-| `python scripts/seed.py --reset` | Three worked patterns plus 14 sample opening games |
+| `python scripts/seed.py` | Three worked patterns plus 14 sample opening games. `--reset` clears the old ones first; your own games, cards and results stay |
 | `python scripts/seed.py --verify` | Check every seeded pattern against the engine, writing nothing |
 | `python scripts/build_ratings.py` | Standings and the Elo audit, counted from the master library |
 | `python scripts/build_tabiya.py` | Count the standard position of each major defence from the master library |
 | `python scripts/build_structures.py` | Mine pawn-structure diagrams (isolated, doubled, backward, hole, outpost, bad bishop) from the master library |
+| `python scripts/build_starter.py` | Rebuild the critical moments for people without an account, from the puzzle sample and the master library |
 | `python scripts/build_examples.py` | Mine a worked example of each motif from the cached puzzle set |
 | `python scripts/verify_endgames.py` | Check every theoretical endgame against the engine. Run it after editing the library |
-| `python scripts/fetch_reference.py` | 3,810 opening names (0.4 MB), and names games already imported. The **Fetch opening names** button on the Import page does the same thing without leaving the app |
+| `python scripts/fetch_reference.py` | 3,810 opening names (0.4 MB), and names games already imported. Reading your games for the first time does this by itself |
 | `python scripts/fetch_reference.py --list-months` | Sizes of the Lichess monthly archives |
 | `python scripts/fetch_reference.py --puzzles` | ~5M themed puzzles (304 MB, asks first) |
 | `python scripts/fetch_reference.py --games 2013-01` | One month of games (asks first) |
@@ -547,6 +636,8 @@ Everything here is stored in your browser, per device.
 | `python tests/test_motifs.py` | Detector tests against known positions |
 | `python tests/test_pipeline.py` | Pooling and transposition tests |
 | `python tests/test_ratings.py` | Rating arithmetic against FIDE's dp table and Glickman's own worked example |
+| `python tests/test_training.py` | The coach, profiles, critical moments and the card queue, on made-up players |
+| `python tests/test_reading.py` | That reading a stack of games finishes, and stops when told to. Needs Stockfish |
 
 ### Getting a large games database
 
@@ -571,10 +662,19 @@ python scripts/import_pgn.py data/lichess_2013-01.pgn --limit 2000
 
 ## Data and privacy
 
-- Everything is local. The corpus is one DuckDB file at
-  `data/trainer.duckdb`.
+- Everything is local. Games, profiles and results are one DuckDB file at
+  `data/trainer.duckdb`. To use a different one, set `ORBIT_DB` before starting:
+
+  ```powershell
+  $env:ORBIT_DB = 'D:\chess\orbit.duckdb'
+  ```
+
 - The only outbound requests are read-only GETs to Lichess, Chess.com, and
   GitHub, for usernames and datasets you ask for. Nothing is uploaded.
+- **Keep it off the open internet.** Several people can share it on one computer,
+  but there are no logins: anybody who can open the page can read and delete
+  everybody's training. Linking an account does not prove it is yours either,
+  since anybody can read a public history.
 - Games you import are stored as PGN so the explorer and review screens can be
   rebuilt without going back to the network. When Stockfish supplies the
   evaluations, they are written back into the stored PGN so you never pay for
@@ -600,6 +700,11 @@ Orbit to do the work for it. `seed.py` and `import_pgn.py` genuinely need
 exclusive access — stop the server with Ctrl+C and run them again. The message
 checks whether Orbit is actually the process holding the file.
 
+**A site cannot be reached.**
+Something on this computer or network is blocking it. An account that is already
+linked still works: export its games on another device and use **Paste PGN**.
+Linking a new account needs the site to be reachable once.
+
 **An import found no mistakes.**
 The games had no evaluations and there was no engine to supply them. Install
 Stockfish, or run computer analysis on the games in Lichess first.
@@ -609,7 +714,8 @@ Assets are served `no-store`, but a hash-only navigation does not reload
 stylesheets. Do a full page reload.
 
 **A `#/review?game=...` link says the game is not here.**
-It was probably cleared by `seed.py --reset`. The page offers a way back.
+It was probably one of the worked examples, cleared by `seed.py --reset`. The
+page offers a way back.
 
 ---
 
@@ -625,12 +731,18 @@ src/trainer/        the mining pipeline, usable on its own
   book.py           ECO names, keyed on position
   glossary.py       the vocabulary, and which of it is detected
   drills.py         card selection, two-axis grading, SM-2 scheduling
+  facts.py          what one game says about one player: chances, blunders, clock
+  changed.py        what the last move changed, in words, without an engine
+  moments.py        critical moments: finding, choosing and marking them
+  coach.py          costs, openings, the path and today's session
+  pipeline.py       a stack of games through several engines at once
   store.py          DuckDB persistence and the roll-ups
   engine.py         UCI wrapper around Stockfish
 
 app/                the web app
   server.py         FastAPI routes, review payload, exports
   games.py          in-memory sessions and the state the browser consumes
+  training.py       profiles, linked accounts, coach and critical-moment routes
   importer.py       Lichess / Chess.com fetch, PGN paste, eval write-back
   jobs.py           background work with progress, ETA and cancellation
   static/           board component, router and views, design tokens
@@ -641,10 +753,14 @@ truth; the server sends a map of legal destinations with every position. The
 board component cannot disagree with legality because it has no opinion
 about it.
 
-**Mining is two passes.** A cheap 60k-node screen runs over every position, then
-a 500k-node search re-checks only the plies whose verdict is in genuine doubt —
-moves sitting within a few points of a severity boundary. Typical cost is one to
-four seconds per game.
+**Reading an account is three passes.** 20,000 nodes on every position, 80,000 on
+the moves that pass flagged, and 250,000 over five lines on the few positions
+that become training. Several engines share the work.
+
+**Pasting under another name is two.** A 60k-node screen runs over every
+position, then a 500k-node search re-checks only the plies whose verdict is in
+genuine doubt — moves sitting within a few points of a severity boundary.
+Typical cost is one to four seconds per game.
 
 For the full history of what was built and why, see
 [CHANGELOG.md](CHANGELOG.md).

@@ -1424,6 +1424,134 @@ Three bugs came out of it.
 
 ---
 
+## Stage 21 — A trainer, for whoever is using it
+
+The first real history went in: a little over a thousand rated games. It broke
+the Coach page at once. What replaced it does not know, or need to know, whose
+games they are.
+
+### Three confident pieces of bad advice
+
+| It said | Why that was wrong |
+| --- | --- |
+| Work on "No tactic, just worse" | That is the label a mistake gets when no label fits. It was the biggest group because it is the leftovers. |
+| The clock is the problem | Rushed mistakes cost more *each*. Only one in seventeen was rushed. |
+| Study the opening you play most | Every game's mistakes were in it because every game was. |
+
+All three came from ranking whatever was biggest. The page was also counting the
+bundled demo games as the player's, and its drill accuracy came from 80 simulated
+answers that earlier testing had left in the real database. Those are deleted.
+The "68% solved" in Stage 19's example was never anybody's.
+
+The rules now (`coach.py`):
+
+- A leftover category is never advice.
+- Every mistake belongs to exactly one cost — a chance missed, a blunder with
+  time to think, one without, a smaller slip, a flag from a playable position —
+  and costs are counted in points per hundred games.
+- An opening is judged by its score against what the two ratings predicted, and
+  blamed only at z ≤ −2 over at least 30 games.
+- The opponents' numbers are printed beside the player's. They play at the same
+  level, so they are the only honest yardstick for what is normal.
+
+### Critical moments
+
+A puzzle says there is something to find. A game does not, which is why people
+solve puzzles hundreds of points above the level they play at. So this mixes
+missed chances, natural moves that lose, and positions where nothing is going
+on, says nothing about which is which, and asks *whether* before *what*.
+
+"Something is here" needed a definition that was not a matter of taste. It is
+the **stakes**: how much worse the fourth-best move is than the best. At least 12
+win% is critical, at most 4 is quiet, and everything between is thrown away,
+because a question with no clear answer teaches the wrong thing whichever way it
+is marked.
+
+The number alone was not enough. Eighty "quiet" positions turned out to be ones
+where the last move had attacked a queen: several replies were equally good, so
+the stakes were nil, and anybody at the board would have said something was going
+on. `is_loud` drops them.
+
+After the answer, `changed.py` says what the last move changed — a line opened, a
+guard blocked, a new threat — from attacks and defenders alone. No engine says
+whether it matters. That is the exercise.
+
+### A path, and an hour
+
+Four stages, ordered by what undoes what: see it in training, see it in your
+games, bring won games home, understand your positions. There is no point
+polishing an opening for somebody who will hang a rook on move twenty. The
+targets are relative to where the player started, because one big blunder a game
+is an ambition at one level and a disaster at another.
+
+Playing days and study days take turns, and which is next depends on what was
+done last rather than on the calendar, so every other day works as well as every
+day. Days trained are counted by the week: a streak calls somebody who trains
+every other day a failure every other day.
+
+### Anybody's games
+
+A profile is a name and the accounts that belong to it. Linking one is typing a
+public username, looked up first so that a typo leaves nothing behind. An account
+its site has marked for breaking the rules is linked but left out of the numbers
+until its owner says otherwise: the mark does not say why, and a diagnosis built
+on the wrong games is worse than a thin one. Someone with no account gets a
+starter set of 426 positions, checked the same way as everybody else's.
+
+Friends borrow accounts, so the latest games on any of them can be left out.
+They are kept as a list of games rather than a date, so what is played next
+counts without anybody having to remember to switch it back.
+
+### Reading a history fast enough to wait for
+
+The importer took games one at a time. `pipeline.py` runs several engines and
+spends its nodes where they change an answer: 20,000 on every position, 80,000 on
+the moves that pass flagged, 250,000 over five lines on the few positions that
+become training. 562 games took under five minutes on a desktop.
+
+1. **It read every game and never finished.** Each worker process was waiting on
+   its own engine's thread, which was waiting for the worker. A `Finalize` hook
+   closes the engine first, and `test_reading.py` exists because of it.
+2. **Being polite made it several times slower.** Below-normal priority put the
+   workers on the small cores. They run at normal priority and there are fewer of
+   them than cores.
+3. **A read stopped half way counted as complete**, so the rest was never asked
+   for. Only a finished one is recorded now.
+
+The Openings page had the same history to face and took 48 seconds: two requests
+each built the whole graph, side by side, parsing every clock and comment in
+every game to use the first forty plies. It is built once, from those plies only,
+with one hash per position, and starts as soon as new games arrive. Under four
+seconds, and the graph is identical. Starting early brought its own bug: change
+two settings quickly and the build begun after the first one was kept as the
+answer to both. Every graph is now stamped with the games it was built from, and
+one that is out of date before it is finished is built again.
+
+### Also this stage
+
+- **Review opens with the engine's opinion hidden.** Say where the game turned
+  and who stood better, then look.
+- **Fifteen new cards a day.** Hundreds of unseen cards had been burying the ones
+  that were due.
+- **Endings, Study games and reviews are saved.** Nothing outside Drills used to
+  be, so nothing outside Drills could be seen to improve.
+- **Study could be won by not playing.** "Show me" counted as a move chosen at no
+  cost, so clicking it through a whole game scored a perfect 0% given away. Shown
+  moves are not counted, and a game can be stopped early with its score kept.
+- **A set of old positions did not count as today's set**, because only first
+  answers were counted. From the second day on, every set has old positions in it.
+- **Paste PGN announced that nothing had been imported while importing.** It read
+  the job as if it were the result.
+- **The quick start could wipe a history.** Its third step was
+  `seed.py --reset`, which emptied the tables rather than clearing its own
+  examples: harmless on day one, and on any later day the end of every game and
+  every card's schedule. It now touches nothing it did not make, and a test runs
+  it twice over real data.
+- **Primary buttons failed contrast in the light theme**, 3.5:1 where text needs
+  4.5. The dark text was hard-coded; it uses the page colour now.
+
+---
+
 ## Design decisions worth remembering
 
 | Decision | Why |
@@ -1460,6 +1588,13 @@ Three bugs came out of it.
 | Correct is not the same as instructive | "A hole on d2" is true and teaches the wrong idea of what a hole is for |
 | A hint that shows the move is just the answer | Two graduated steps, and a hinted pass returns sooner |
 | Say what is not detected | 14 of 39 glossary terms are found automatically; the rest say so |
+| Rank by cost, not by size | The biggest group is the leftovers, or simply whatever gets played most |
+| Count each mistake once | A missed chance is also a blunder; counted twice, it will always be the advice |
+| Compare with the opponents | They play at the same level, so they are what normal looks like |
+| Two rates or none | "Found" and "false alarms" can each be made perfect by always giving the same answer |
+| Drop the unclear positions | A question with no clear answer teaches the wrong lesson whichever way it is marked |
+| Count days, not streaks | Every other day is a good habit, and a streak calls it a broken one |
+| Never test on somebody's record | Eighty simulated answers became a real person's accuracy; `ORBIT_DB` points a test at a copy |
 
 ## Considered and rejected
 
@@ -1481,6 +1616,11 @@ Roughly in the order worth doing.
 
 ### Likely worth it
 
+- **Putting it on the internet.** Orbit handles several people on one computer.
+  A public site also needs logins, proof that an account belongs to whoever
+  links it, results kept somewhere better than one single-writer file, and
+  engines for more than one reader at a time. Lichess offers sign-in with
+  exactly that proof; Chess.com would need another way.
 - **More endgames, and mined ones.** Eleven theoretical positions is a start,
   not a syllabus -- opposite-coloured bishops, rook and two pawns, Vancura, and
   the minor-piece endings are all missing. Beyond that, the master library now
@@ -1491,11 +1631,9 @@ Roughly in the order worth doing.
   sentences and it is the only part of the app that is. Every motif still has a
   one-line label and no prose; a drill that said *why* the fork was there, and
   named the principle, would teach something transferable.
-- **A syllabus.** The data to build one is already here: weakest motifs by
-  measured pass rate, worst openings by damage, accuracy trend. Nothing yet turns
-  it into "work on this next, for this reason".
-- **Know the player's rating**, so difficulty and thresholds can be calibrated
-  rather than fixed.
+- **Check the path against results.** Its targets are judgement, not
+  measurement. A few months of somebody's games would show whether meeting one
+  actually moves a rating.
 
 - **Find a way to check `overloaded_defender`.** It is the only detector with
   no Lichess theme to score against, and it prints on 6.3% of positions — the
@@ -1519,8 +1657,6 @@ Roughly in the order worth doing.
 - **Setup-position drills.** Currently you drill the tactic and the setup is
   shown in the reveal. Drilling the setup directly needs looser grading, because
   the inferior move there is not yet tactically losing.
-- **Version control.** A `.gitignore` exists; `git init` and a first commit do
-  not. For ~8,000 lines that is starting to matter.
 
 ### Speculative
 
@@ -1563,11 +1699,11 @@ Roughly in the order worth doing.
 
 If picking this up cold, in this order:
 
-1. **Import 100–200 of your own real games.** Everything downstream — patterns,
-   drills, openings-by-damage, the glossary counts — is inert until there is a
-   real corpus. The seed data demonstrates the mechanism but is synthetic.
-2. **Use it for a week without changing it.** What you notice while actually
-   drilling will be better direction than anything on this backlog.
+1. **Link your accounts and train for two weeks without changing anything.** What
+   you notice while actually training will be better direction than anything on
+   this backlog.
+2. **Then look at "Is it working?"** Twenty games in, it says whether the targets
+   and the order of the path are right for you.
 3. **Re-run `python scripts/validate_motifs.py --short-only --limit 15000`
    after any detector change.** It takes about two minutes and it has now caught
    three "fixes" that changed nothing and one that made things worse. Do not

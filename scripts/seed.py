@@ -17,9 +17,10 @@ Nothing here is asserted. ``--verify`` plays each scenario past the engine and
 checks that the punishment does *not* win before the blunder and does after it,
 which is the only thing that makes these worked examples rather than guesses.
 
-Run ``python scripts/seed.py --reset`` to clear the corpus first. Real value
-comes from importing your own games; this only exists so the drill and pattern
-views have something to show on a fresh install.
+Run ``python scripts/seed.py --reset`` to clear these examples first and start
+them again. It touches nothing else: real games, cards and results stay. Real
+value comes from linking your own accounts; this only exists so that the drill
+and pattern views have something to show before that.
 """
 
 
@@ -37,10 +38,9 @@ import chess.engine
 import chess.pgn
 
 from trainer.mine import analyse_trace, game_id_for, trace_game
-from trainer.store import DatabaseLocked, Store
+from trainer.store import DatabaseLocked, Store, database
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "trainer.duckdb"
+DB = database()
 
 @dataclass(frozen=True)
 class Scenario:
@@ -298,7 +298,7 @@ def run_verify() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reset", action="store_true", help="clear the corpus first")
+    parser.add_argument("--reset", action="store_true", help="clear the old examples first; your own games stay")
     parser.add_argument("--no-samples", action="store_true",
                         help="skip the sample opening games")
     parser.add_argument("--verify", action="store_true",
@@ -311,10 +311,15 @@ def main() -> int:
     DB.parent.mkdir(parents=True, exist_ok=True)
     with Store(DB) as store:
         if args.reset:
-            store.execute("DELETE FROM critical_nodes")
-            store.execute("DELETE FROM drill_reviews")
-            store.execute("DELETE FROM imported_games")
-            print("corpus cleared")
+            # Only what this script put here. It used to empty the tables, and
+            # it was step three of the quick start: anybody following that a
+            # second time would have lost every game and every card's schedule.
+            examples = "SELECT game_id FROM imported_games WHERE source IN ('seed', 'sample')"
+            store.execute("DELETE FROM drill_reviews WHERE card_id IN (SELECT "
+                          f"game_id || ':' || CAST(ply AS VARCHAR) FROM critical_nodes WHERE game_id IN ({examples}))")
+            store.execute(f"DELETE FROM critical_nodes WHERE game_id IN ({examples})")
+            store.execute("DELETE FROM imported_games WHERE source IN ('seed', 'sample')")
+            print("old examples cleared")
 
         added = 0
         for scenario in SCENARIOS:

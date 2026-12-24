@@ -7,6 +7,11 @@ which mistakes you keep making, and drill them until you stop.
 **[CHANGELOG.md](CHANGELOG.md)** — how it got built, what was decided and why,
 the backlog and the suggested next steps.
 
+Link the accounts you play on and Orbit reads your games, works out what is
+costing you the most points, and plans the next hour: a set of positions from
+your own games, a slow game or a master game, and a review. It works for anybody
+with a Lichess or Chess.com username, and several people can share one install.
+
 The distinguishing idea: when you lose to a fork, the fork is not the lesson.
 The lesson is the quiet move four plies earlier that put your king and queen on
 a shared knight orbit. Orbit finds that move, names the shape in ordinary chess
@@ -25,18 +30,15 @@ python -m pip install -r requirements.txt
 ```
 
 ```powershell
-python scripts/seed.py --reset
-```
-
-```powershell
 python run.py
 ```
 
 Then open <http://127.0.0.1:8000>.
 
-The seed puts six worked examples in the corpus, plus fourteen short games
-across real openings so the explorer has something to branch on. Replace them
-with your own games from **Import games**; `--reset` clears everything first and
+Home asks which accounts you play on, and everything else follows from those
+games. To look around first, `python scripts/seed.py` adds worked examples and
+fourteen short games across real openings. `--reset` clears the old examples
+before adding them again and leaves real games, cards and results alone;
 `--no-samples` skips the opening games.
 
 ## Install Stockfish
@@ -63,10 +65,12 @@ You do **not** need to train your own network. Stockfish ships with its NNUE
 weights included, it is the strongest thing available, and the app needs an
 oracle rather than a bespoke one.
 
-## The eight views
+## The views
 
 | View | What it does |
 | --- | --- |
+| **Coach** | Today's session for the time you have, the most expensive mistakes in your recent games, whether they are getting rarer, and a four-stage path with targets. |
+| **Critical moments** | Your opponent has just moved. Say whether anything is there, then play. Missed chances, natural moves that lose, and positions where nothing is happening, all from your own games and never labelled. |
 | **Drills** | The position you got wrong, scheduled by SM-2. Two graduated hints, a running session tally, and a reveal that walks the board through the setup, your move, and the punishment landing. |
 | **Patterns** | Every recurring shape, ranked by *total* damage rather than frequency. Click one to drill only that pattern. Also lists root causes pooled across whatever tactic punished them. |
 | **Review** | Walk a whole game with the evaluation graph beside it. Mistakes are marked in the move list and on the graph; so are the quiet moves that set them up. Arrow keys step through. |
@@ -74,7 +78,7 @@ oracle rather than a bespoke one.
 | **Play** | Eight strength rungs, each described in words. Player cards show whose turn it is, what has been captured, and when the engine is thinking. Resign, take back, flip, and hand the finished game straight to Analysis. |
 | **Openings** | Your own repertoire, keyed on position so transpositions merge. Names the position you are looking at, shows your most-played line, where your preparation runs out, the positions your games genuinely split at, and which openings your mistakes actually happen in. |
 | **Glossary** | The tactical and strategic vocabulary -- 39 terms -- marked by whether Orbit detects each one in your games, and counted against your own corpus. |
-| **Import games** | Two ways in: fetch your public history from Lichess or Chess.com by username, or paste PGN straight in. |
+| **Profile** | Who is training and which accounts are theirs. Link by username, bring in new games, leave an account out of the numbers, or switch person. |
 
 ## Reference data
 
@@ -109,10 +113,10 @@ sample, 2013-01 is 18 MB and holds roughly 120,000 games; mine it with
 
 ## Getting games in
 
-**By username** — Import games → *From a site*. Lichess or Chess.com, public
-games only.
+**By username** — *Profile*. Lichess or Chess.com, rated blitz and slower,
+public games only. There is no password to give.
 
-**By link or paste** — Import games → *Paste PGN*. Paste the link to any
+**By link or paste** — *Profile* → *Paste PGN instead*. Paste the link to any
 Lichess game (`lichess.org/xxxxxxxx`, or just the id) and Orbit fetches it,
 evaluations included if it has been analysed. Or paste PGN directly: one game
 or many.
@@ -292,34 +296,45 @@ src/trainer/        the mining pipeline, usable on its own
   book.py           ECO names, keyed on position so transpositions still name
   glossary.py       the vocabulary, and which of it is actually detected
   drills.py         card selection, two-axis engine grading, SM-2 scheduling
+  facts.py          what one game says about one player: chances, blunders, clock
+  changed.py        what the last move changed, in words, without an engine
+  moments.py        critical moments: finding, choosing and marking them
+  coach.py          costs, openings, the path and today's session
+  pipeline.py       a stack of games through several engines at once
   store.py          DuckDB persistence and the roll-ups
   engine.py         optional UCI wrapper around Stockfish
 
 app/                the web app
   server.py         FastAPI routes, review payload, exports
   games.py          in-memory sessions and the state shape the browser consumes
+  training.py       profiles, linked accounts, coach and critical-moment routes
   importer.py       Lichess / Chess.com fetch, PGN paste, eval write-back
   jobs.py           background work with progress, ETA and cancellation
   static/board.js   the board component (inline SVG pieces, no assets)
   static/app.js     router and views
+  static/training.js  coach, critical moments, profile and first run
   static/app.css    design tokens and all styling (dark-first, light override)
 
 scripts/seed.py       worked examples so a fresh install isn't empty
 scripts/demo.py       end-to-end proof of the precursor chain
 scripts/import_pgn.py bulk-mine a local PGN file
 scripts/fetch_reference.py  ECO names, and the big open datasets on request
-tests/              detector and pipeline tests
+scripts/build_starter.py  critical moments for people without an account
+tests/              detectors, pipeline, ratings, training and reading
 ```
 
 ## Tests
 
 ```powershell
-python tests/test_motifs.py; python tests/test_pipeline.py; python scripts/demo.py
+python tests/test_motifs.py; python tests/test_pipeline.py; python tests/test_ratings.py; python tests/test_training.py; python tests/test_reading.py; python scripts/demo.py
 ```
 
 `test_motifs.py` checks every detector against positions with known tactics.
 `test_pipeline.py` checks that three different move orders reaching the same
 shape pool into one pattern, and that transpositions merge into one node.
+`test_training.py` checks the coach, profiles, critical moments and the card
+queue on made-up players. `test_reading.py` checks that reading a stack of games
+finishes and stops when told to; it needs Stockfish.
 `demo.py` builds a game with a known setup→blunder→punishment chain and proves
 the miner recovers it.
 
@@ -342,6 +357,10 @@ build on it.
 
 ## Not built yet
 
+- **Putting it on the internet.** Several people can share one install, but there
+  are no logins, linking an account does not prove whose it is, and everybody's
+  results sit in one local file. A public site needs all three solved, plus
+  enough engine capacity for more than one person at a time.
 - **Clustering the residual.** Positions where a big swing fires but no known
   motif matches. Research-flavoured, may produce nothing; deliberately last.
 - **Setup-position drills.** Currently you drill the tactic and the setup is

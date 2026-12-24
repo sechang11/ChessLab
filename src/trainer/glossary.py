@@ -237,8 +237,9 @@ def counts_by_motif(store, player: str | None = None) -> dict[str, int]:
     """How many times each detected motif has actually happened to a player."""
     where, params = ["primary_motif IS NOT NULL"], []
     if player:
-        where.append("lower(mover_name) = lower(?)")
-        params.append(player)
+        named, names = store.is_player("mover_name", player)
+        where.append(named)
+        params.extend(names)
     rows = store.query(
         f"SELECT primary_motif, count(*) FROM critical_nodes "
         f"WHERE {' AND '.join(where)} GROUP BY primary_motif",

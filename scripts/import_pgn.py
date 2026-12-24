@@ -46,7 +46,7 @@ def main() -> int:
             print(f"no engine ({exc}) -- only games with embedded evals will be mined")
 
     try:
-        with Store(ROOT / "data" / "trainer.duckdb") as store:
+        with Store() as store:
             result = mine_games(
                 store,
                 iter_games(str(path), limit=args.limit),

@@ -27,6 +27,11 @@ DAY = 86_400.0
 # A drill answer within this many win percentage points of best is a pass.
 PASS_TOLERANCE = 5.0
 
+# How many cards nobody has seen yet may join the queue in a day. A real history
+# produces cards by the thousand, and "1,919 waiting" is not a plan -- it is a
+# reason to close the tab. The rest wait their turn, worst first.
+NEW_PER_DAY = 15
+
 # Grading uses a node budget rather than a depth or a clock: nodes are both
 # reproducible (the same position always scores the same) and bounded in time,
 # where depth is only the first and wall-clock only the second.
@@ -187,14 +192,22 @@ def pick_card(
         sql += " AND coalesce(r.due_at, 0.0) <= ?"
         params.append(now)
     if player:
-        sql += " AND lower(n.mover_name) = lower(?)"
-        params.append(player)
+        named, names = store.is_player("n.mover_name", player)
+        sql += f" AND {named}"
+        params.extend(names)
     if pattern:
         sql += " AND n.pattern = ?"
         params.append(pattern)
-    # Due cards first; among the rest, the patterns that cost the most.
+    if not ahead and _new_left(store, player, now) <= 0:
+        sql += " AND r.card_id IS NOT NULL"
+    # A card that has come due outranks one nobody has seen. Sorting on due_at
+    # alone did the opposite: an unseen card counts as due since 1970, so on a
+    # real corpus a reviewed card would only return after every new one had been
+    # answered, which is to say never.
     sql += """
-      ORDER BY CASE WHEN coalesce(r.due_at, 0.0) <= ? THEN 0 ELSE 1 END,
+      ORDER BY CASE WHEN r.card_id IS NOT NULL AND r.due_at <= ? THEN 0
+                    WHEN r.card_id IS NULL THEN 1
+                    ELSE 2 END,
                coalesce(r.due_at, 0.0) ASC,
                n.lost_pct DESC
       LIMIT 1
@@ -212,6 +225,24 @@ def pick_card(
         precursor_fen=row[10], precursor_move=row[11], plies_before=row[12],
         lost_pct=row[13], refutation_uci=row[14], reviews=row[15],
     )
+
+
+def _new_left(store, player: str | None, now: float) -> int:
+    """How many unseen cards may still be started today."""
+    midnight = time.mktime((*time.localtime(now)[:3], 0, 0, 0, 0, 0, -1))
+    where, params = "logged_at >= ?", [midnight]
+    if player:
+        where += " AND lower(player) = lower(?)"
+        params.append(player)
+    # Started today means its first ever answer was today.
+    row = store.query_one(
+        f"""
+        SELECT count(*) FROM (
+          SELECT card_id, min(logged_at) AS first FROM drill_log GROUP BY card_id
+        ) f WHERE f.first >= ? AND f.card_id IN (
+          SELECT card_id FROM drill_log WHERE {where})
+        """, [midnight, *params])
+    return max(0, NEW_PER_DAY - int(row[0] or 0))
 
 
 def grade(
@@ -394,8 +425,9 @@ def queue_stats(store, player: str | None = None, now: float | None = None) -> d
     where = "n.pattern IS NOT NULL AND NOT coalesce(n.time_pressure, FALSE)"
     params: list = []
     if player:
-        where += " AND lower(n.mover_name) = lower(?)"
-        params.append(player)
+        named, names = store.is_player("n.mover_name", player)
+        where += f" AND {named}"
+        params.extend(names)
     row = store.query_one(
         f"""
         SELECT count(*),
@@ -408,5 +440,8 @@ def queue_stats(store, player: str | None = None, now: float | None = None) -> d
         """,
         [now, *params],
     )
-    total, new, due = row[0] or 0, row[1] or 0, row[2] or 0
-    return {"total": total, "new": new, "due": due, "learning": total - new}
+    total, unseen, due = row[0] or 0, row[1] or 0, row[2] or 0
+    # "New" is what today will offer; the rest are behind it, not lost.
+    new = min(unseen, _new_left(store, player, now))
+    return {"total": total, "new": new, "due": due, "learning": total - unseen,
+            "unseen": unseen, "newPerDay": NEW_PER_DAY}

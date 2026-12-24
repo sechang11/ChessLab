@@ -35,10 +35,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from trainer import book as book_lib                     # noqa: E402
-from trainer.store import Store                          # noqa: E402
+from trainer.store import Store, database                # noqa: E402
 
 DATA = ROOT / "data"
-DB = DATA / "trainer.duckdb"
+DB = database()
 
 PUZZLES_URL = "https://database.lichess.org/lichess_db_puzzle.csv.zst"
 GAMES_URL = ("https://database.lichess.org/standard/"

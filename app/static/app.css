@@ -215,8 +215,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 
-button.primary { background: var(--accent); border-color: var(--accent); color: #08131d; font-weight: 600; }
-button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+/* Links dressed as buttons take the same dress. The primary style was written
+   for <button> alone, so every "do this next" that was a link looked like the
+   things beside it. */
+/* The page colour, not a fixed dark one: the light theme's accent is dark itself. */
+button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+button.primary:hover:not(:disabled), .btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+a.btn { text-decoration: none; }
 button.ghost { background: transparent; border-color: transparent; color: var(--ink-3); padding: .3em .5em; }
 button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
 button.tiny { font-size: .78rem; padding: .25em .55em; }
@@ -268,7 +273,7 @@ label.field > span { text-transform: uppercase; letter-spacing: .06em; font-weig
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; background: transparent; padding: .35em .7em; font-size: .82rem; }
 .seg button + button { border-left: 1px solid var(--line); }
-.seg button[aria-pressed="true"] { background: var(--accent); color: #08131d; font-weight: 600; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
 
 /* ---------- panels -------------------------------------------------- */
 
@@ -1280,12 +1285,6 @@ tr.is-current > td { background: var(--accent-soft); }
 .focus:first-of-type .focus-rank { color: var(--accent); }
 .focus-body { display: grid; gap: 9px; align-content: start; }
 .focus-why { color: var(--ink-2); font-size: .93rem; max-width: 62ch; text-wrap: pretty; }
-.focus-ev { display: flex; flex-wrap: wrap; gap: 6px; }
-.ev-chip {
-  font-size: .74rem; color: var(--ink-2); background: var(--surface-2);
-  border: 1px solid var(--line-soft); border-radius: var(--radius);
-  padding: .2em .6em; font-variant-numeric: tabular-nums;
-}
 
 /* ---------- course ------------------------------------------------------- */
 
@@ -1520,4 +1519,105 @@ td.dim, .mono.dim { color: var(--ink-2); }
   #engine-label { display: none; }
   label.player-pick select { max-width: 108px; }
   .view { padding: 14px 12px 40px; }
+}
+
+/* ---------- critical moments --------------------------------------------- */
+
+.cm-strip { display: flex; gap: 5px; margin-bottom: 10px; }
+.cm-strip i { flex: 1; height: 5px; border-radius: 3px; background: var(--surface-3); }
+.cm-strip .now { background: var(--accent); }
+.cm-strip .good { background: var(--pass); }
+.cm-strip .part { background: var(--warn); }
+.cm-strip .bad { background: var(--fail); }
+
+.cm-last { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.cm-call { display: grid; gap: 10px; }
+.cm-call .ask, .panel .ask { font-size: 1.05rem; font-weight: 600; }
+.cm-choices { display: grid; gap: 8px; }
+.cm-choice {
+  display: grid; gap: 3px; text-align: left; padding: 11px 13px; width: 100%;
+}
+.cm-choice-top { display: flex; align-items: center; justify-content: space-between; font-size: .98rem; }
+.cm-choice:hover:not(:disabled) { border-color: var(--accent); }
+.cm-how { padding: 0 2px; max-width: 52ch; }
+.cm-verdict { display: grid; gap: 14px; }
+.cm-lost { font-weight: 400; font-size: .82rem; margin-left: auto; }
+.cm-options { display: grid; gap: 7px; }
+.cm-option {
+  display: grid; grid-template-columns: 4.6em minmax(0, 1fr) 3em 2em;
+  gap: 10px; align-items: center; font-size: .86rem;
+}
+.cm-option.mine .mono { font-weight: 700; }
+.cm-bar { height: 7px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.cm-bar i { display: block; height: 100%; background: var(--ink-3); }
+.cm-option:first-child .cm-bar i { background: var(--accent); }
+.cm-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.cm-line { line-height: 1.6; }
+
+/* ---------- coach: the session, the numbers, the path -------------------- */
+
+.coach { display: grid; gap: 16px; max-width: 900px; }
+.hright { margin-left: auto; }
+.panel > header .seg button { font-size: .76rem; padding: .22em .7em; text-transform: none; letter-spacing: 0; }
+
+.steps, .path { list-style: none; margin: 0; padding: 0; }
+.steps li {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) 4em auto;
+  gap: 14px; align-items: center; padding: 13px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.steps .btn { min-width: 9.5em; text-align: center; }
+.step-title { font-weight: 600; }
+.step-min { text-align: right; }
+.tick {
+  width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line);
+  display: grid; place-items: center; font-size: .8rem; font-weight: 700;
+}
+.steps .done .tick { background: var(--pass); border-color: var(--pass); color: var(--bg); }
+.steps .done .step-title { color: var(--ink-3); }
+
+.path li {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px;
+  padding: 15px 16px; border-bottom: 1px solid var(--line-soft); color: var(--ink-3);
+}
+.path li:last-child { border-bottom: 0; }
+.path li.now { background: var(--surface-2); color: var(--ink); }
+.path li.met .path-n { color: var(--pass); }
+.path li.now .path-n { color: var(--accent); }
+.path-n { font-weight: 700; font-size: 1.05rem; text-align: center; }
+.gates { display: grid; gap: 5px; margin-top: 9px; }
+.gate {
+  display: grid; grid-template-columns: minmax(0, 15em) 3.6em minmax(0, 1fr);
+  gap: 10px; align-items: baseline; font-size: .87rem;
+}
+.gate b { text-align: right; }
+.gate.met b { color: var(--pass); }
+
+.fold > summary { padding: 11px 14px; cursor: pointer; font-weight: 600; font-size: .9rem; }
+.fold[open] > summary { border-bottom: 1px solid var(--line); }
+
+/* ---------- profile ------------------------------------------------------ */
+
+.accounts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.accounts:empty { display: none; }
+.account-name { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.account.off .kv, .account.off .account-name { opacity: .6; }
+.account .row:has(> .check) { align-items: center; }
+/* A button with no border is read as text, so it starts where the text does. */
+.left-out > .ghost.tiny { margin-left: -.55em; }
+.check { display: inline-flex; align-items: center; gap: 7px; font-size: .86rem; cursor: pointer; }
+.check input { width: auto; }
+.grow { flex: 1; min-width: 170px; }
+.onboard { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.field-error { color: var(--fail); font-size: .88rem; }
+div.field { display: grid; gap: 5px; justify-items: start; }
+div.field > span { font-size: .78rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+div.field > .asis { text-transform: none; letter-spacing: 0; font-size: .9rem; color: var(--ink-2); }
+
+@media (max-width: 640px) {
+  .steps li { grid-template-columns: 24px minmax(0, 1fr); }
+  .steps .step-min { display: none; }
+  .steps .btn { grid-column: 2; justify-self: start; min-width: 0; }
+  .gate { grid-template-columns: minmax(0, 1fr) auto; }
+  .gate .note { grid-column: 1 / -1; }
 }

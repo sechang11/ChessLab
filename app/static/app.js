@@ -83,7 +83,7 @@
     },
     explorer:   function (moves, source) {
       return request("/api/explorer", {
-        method: "POST", body: { moves: moves, source: source || "" }
+        method: "POST", body: { moves: moves, source: source || "", player: app.player }
       });
     },
     mastersLibrary: function (q) { return request("/api/masters/library" + (q || "")); },
@@ -105,7 +105,7 @@
     mastersForget:  function (player) {
       return request("/api/masters/" + encodeURIComponent(player), { method: "DELETE" });
     },
-    explorerSummary: function () { return request("/api/explorer/summary"); },
+    explorerSummary: function () { return request("/api/explorer/summary" + playerQuery()); },
     openingDamage:   function (q) { return request("/api/openings/damage" + q); },
     glossary:        function (q) { return request("/api/glossary" + q); },
     glossaryExamples: function (motif, q) {
@@ -118,11 +118,11 @@
       return request("/api/course/lesson", { method: "POST", body: body });
     },
     games:      function (q) { return request("/api/games" + q); },
-    game_:      function (id) { return request("/api/games/" + encodeURIComponent(id)); },
+    game_:      function (id) { return request("/api/games/" + encodeURIComponent(id) + playerQuery()); },
     importer:   function (body) { return request("/api/import", { method: "POST", body: body }); },
     importPgn:  function (body) { return request("/api/import/pgn", { method: "POST", body: body }); },
     job:        function (id) { return request("/api/jobs/" + id); },
-    stars:      function () { return request("/api/stars"); },
+    stars:      function () { return request("/api/stars" + playerQuery()); },
     starsFor:   function (id) { return request("/api/stars/" + encodeURIComponent(id)); },
     toggleStar: function (body) {
       return request("/api/stars/toggle", { method: "POST", body: body });
@@ -142,6 +142,26 @@
      statistic worth persisting. */
   var app = { status: null, player: null,
               session: { done: 0, passed: 0, hinted: 0, log: [] } };
+  // Remembered between visits, so the first draw asks for the right person
+  // rather than for everybody and then again for you.
+  try { app.player = localStorage.getItem("orbit-player") || null; } catch (e) {}
+
+  function setPlayer(id) {
+    app.player = id || null;
+    try {
+      if (id) localStorage.setItem("orbit-player", id);
+      else localStorage.removeItem("orbit-player");
+    } catch (e) {}
+    if (app.status) renderPlayerPicker(app.status.corpus.players);
+  }
+
+  /* Endings, master games and blind reviews. Losing one of these to a dropped
+     request is not worth interrupting anybody for. */
+  function logPractice(entry) {
+    if (!training.hasProfile()) return;
+    entry.player = app.player;
+    request("/api/practice", { method: "POST", body: entry }).catch(function () {});
+  }
 
   function playerQuery(extra) {
     var parts = [];
@@ -531,7 +551,7 @@
   var ENGINE_DEFAULTS = {
     analysis: { eval: true,  lines: true,  multipv: 3 },
     openings: { eval: true,  lines: true,  multipv: 3 },
-    review:   { eval: true,  lines: true,  multipv: 3 },
+    review:   { eval: true,  lines: false, multipv: 3 },
     play:     { eval: false, lines: false, multipv: 3 },
     endgames: { eval: false, lines: false, multipv: 3 },
     study:    { eval: false, lines: false, multipv: 3 }
@@ -1422,10 +1442,11 @@
       api.progress(playerQuery(["days=30"])),
       api.drillNext(playerQuery()),
       api.patterns(playerQuery()),
-      api.games(playerQuery())
+      api.games(playerQuery()),
+      training.hasProfile() ? training.coachData() : Promise.resolve({ linked: false })
     ]).then(function (res) {
       var prog = res[0], queue = res[1].queue, pats = res[2], games = res[3].games;
-      var t = prog.totals;
+      var plan = res[4], t = prog.totals;
 
       clear(host);
       clear(head);
@@ -1434,8 +1455,20 @@
         h("p", { text: t.attempts
           ? "You have solved " + t.passed + " of " + plural(t.attempts, "card") +
             " across " + plural(t.days, "day") + "."
-          : "Nothing drilled yet. Import your games and Orbit will find the patterns behind your losses." })
+          : plan.linked ? "Today\u2019s session is ready."
+            : "Link the accounts you play on, and Orbit builds your training from those games." })
       ]));
+
+      // With somebody training here, the day's plan is the page. Without, the
+      // only useful thing on it is the way to start.
+      if (plan.linked) {
+        host.appendChild(training.sessionPanel(plan, function (minutes) {
+          location.hash = "#/coach?minutes=" + minutes;
+        }));
+      } else {
+        host.appendChild(training.onboarding());
+        if (!games.length) return;
+      }
 
       /* --- the one thing to do next, before any detail --- */
       var waiting = queue.due + queue.new;
@@ -1445,26 +1478,27 @@
           h("div", null, [
             h("div", { class: "hero-label", text: waiting === 1 ? "card waiting" : "cards waiting" }),
             h("div", { class: "note", text: waiting
-              ? queue.due + " due, " + queue.new + " never seen"
+              ? queue.due + " due, " + queue.new + " new today"
               : "Nothing is due. That is the schedule working." })
           ])
         ]),
         h("div", { class: "row" }, [
           waiting
-            ? h("a", { class: "btn primary", href: "#/drills", text: "Start drilling" })
-            : h("a", { class: "btn", href: "#/drills", text: "Drill ahead anyway" }),
-          h("a", { class: "btn", href: "#/import", text: "Import games" })
+            ? h("a", { class: "btn" + (plan.linked ? "" : " primary"), href: "#/drills", text: "Start drilling" })
+            : h("a", { class: "btn", href: "#/drills", text: "Drill ahead anyway" })
         ])
       ]));
 
       host.appendChild(h("div", { class: "tiles" }, [
         tile("Accuracy", t.accuracy == null ? "\u2014" : t.accuracy + "%",
              t.hinted ? t.hinted + " with a hint" : "cards solved first try"),
-        tile("Streak", prog.streak ? plural(prog.streak, "day") : "\u2014",
-             prog.streak ? "keep it going" : "drill today to start one"),
+        // Days, not a streak: training every other day is a good habit, and a
+        // streak would call it a broken one three times a week.
+        tile("This week", plan.linked ? plural(plan.days.week, "day") : "\u2014",
+             "with some training in the last seven"),
         tile("Patterns", String(pats.patterns.length),
              pats.patterns.length ? "recurring shapes found" : "import games to find some"),
-        tile("Games", String(games.length), "in your corpus")
+        tile("Games", (res[3].total || games.length).toLocaleString(), "of yours stored here")
       ]));
 
       if (prog.daily.length) {
@@ -1639,14 +1673,14 @@
             data.queue.total
               ? "Every card is scheduled for later. That is the schedule working — but you can drill ahead if you want more practice."
               : "Drills are built from your own mistakes. Import your games and Orbit will mine them for recurring patterns.",
-            data.queue.total ? null : "Import games", "#/import"
+            data.queue.total ? null : "Link an account", "#/profile"
           ));
           if (data.queue.total) {
             panelHost.appendChild(h("div", { class: "row", style: "justify-content:center" }, [
               h("button", { class: "primary", text: "Drill ahead anyway", onclick: function () {
                 ahead = true; load();
               } }),
-              h("a", { class: "btn", href: "#/import", text: "Import more games" })
+              h("a", { class: "btn", href: "#/profile", text: "Bring in new games" })
             ]));
           }
           // An empty board next to "nothing due" just looks broken, so drop
@@ -1696,9 +1730,9 @@
         var later = Math.max(0, queue.total - queue.new - queue.due);
         var tiles = [
           { k: "Due now", v: queue.due },
-          { k: "Never seen", v: queue.new },
-          { k: "Scheduled later", v: later },
-          { k: "Total", v: queue.total }
+          { k: "New today", v: queue.new },
+          { k: "For later", v: later.toLocaleString() },
+          { k: "Total", v: queue.total.toLocaleString() }
         ];
         if (app.session.done) {
           tiles.push({ k: "This session", v: app.session.passed + "/" + app.session.done });
@@ -2238,7 +2272,7 @@
         ? "These are the bundled sample games, so this shows the mechanism "
           + "rather than anything about your play. "
         : sample + " of those are bundled samples rather than your games. "));
-      bits.push(h("a", { href: "#/import", text: "Import your own" }));
+      bits.push(h("a", { href: "#/profile", text: "Import your own" }));
       bits.push(document.createTextNode(" and the list becomes yours."));
     } else if (found < 3) {
       bits.push(document.createTextNode(
@@ -2265,7 +2299,7 @@
         host.appendChild(emptyState(
           "Nothing mined yet",
           "Import your games and Orbit will pull out the recurring shapes behind your losses.",
-          "Import games", "#/import"
+          "Link an account", "#/profile"
         ));
         return;
       }
@@ -2950,6 +2984,7 @@
     root.appendChild(summaryHost);
 
     board.setInteractive(false);
+    side.appendChild(loadingPanel(source ? "Reading those games\u2026" : "Reading your games\u2026"));
     load();
     // Both of these describe *your* corpus, so they have nothing to say about
     // a grandmaster's games and are left off when one is selected.
@@ -3350,8 +3385,8 @@
               ? source + " has not been fetched, so there are no games to count. The book and the engine still work."
               : "No games imported, so there are no games to count. The book and the engine still work." }),
             h("div", { class: "row" }, [
-              h("a", { class: "btn tiny", href: source ? "#/masters" : "#/import",
-                       text: source ? "Open the library" : "Import games" })
+              h("a", { class: "btn tiny", href: source ? "#/masters" : "#/profile",
+                       text: source ? "Open the library" : "Link an account" })
             ])
           ])
         ]));
@@ -3561,7 +3596,7 @@
   function viewImport(root) {
     root.appendChild(h("div", { class: "view-head" }, [
       h("div", null, [
-        h("h1", { text: "Import games" }),
+        h("h1", { text: "Paste PGN" }),
         h("p", { text: "Reads your games, mines them for mistakes, and builds your pattern list. Games need evaluations to be mined \u2014 either the ones Lichess embeds in analysed games, or ones a local Stockfish works out." })
       ])
     ]));
@@ -3571,19 +3606,13 @@
     var aside = h("div", { style: "display:grid;gap:14px;align-content:start" });
     root.appendChild(host);
 
-    var mode = "site";
-    var source = "lichess", username = "", max = 100;
     var pgnText = "", pgnName = "";
-
-    var tabs = h("div", { class: "seg" }, [
-      h("button", { type: "button", text: "From a site", "aria-pressed": "true",
-        onclick: function () { mode = "site"; render(); } }),
-      h("button", { type: "button", text: "Paste PGN", "aria-pressed": "false",
-        onclick: function () { mode = "paste"; render(); } })
-    ]);
     var formHost = h("div");
     var result = h("div");
-    main.appendChild(tabs);
+    main.appendChild(h("div", { class: "row" }, [
+      h("p", { class: "note", text: "Games from an account come in on their own once it is linked." }),
+      h("a", { class: "btn tiny", href: "#/profile", text: "Link an account" })
+    ]));
     main.appendChild(formHost);
     main.appendChild(result);
     host.appendChild(main);
@@ -3593,49 +3622,8 @@
     render();
 
     function render() {
-      Array.prototype.forEach.call(tabs.children, function (b, i) {
-        b.setAttribute("aria-pressed", (i === 0) === (mode === "site") ? "true" : "false");
-      });
       clear(formHost);
-      formHost.appendChild(mode === "site" ? siteForm() : pasteForm());
-    }
-
-    function siteForm() {
-      return h("div", { class: "panel" }, [
-        h("header", null, ["Fetch from your account"]),
-        h("div", { class: "body" }, [
-          h("div", { class: "row" }, [
-            h("label", { class: "field" }, [
-              h("span", { text: "Site" }),
-              h("div", { class: "seg" }, [
-                h("button", { type: "button", text: "Lichess",
-                  "aria-pressed": source === "lichess" ? "true" : "false",
-                  onclick: function () { source = "lichess"; render(); } }),
-                h("button", { type: "button", text: "Chess.com",
-                  "aria-pressed": source === "chesscom" ? "true" : "false",
-                  onclick: function () { source = "chesscom"; render(); } })
-              ])
-            ]),
-            h("label", { class: "field", style: "flex:1;min-width:180px" }, [
-              h("span", { text: "Username" }),
-              h("input", { type: "text", value: username, placeholder: "your account name",
-                spellcheck: "false", oninput: function (e) { username = e.target.value; } })
-            ]),
-            h("label", { class: "field" }, [
-              h("span", { text: "Games" }),
-              h("input", { type: "number", value: max, min: 1, max: 500, style: "width:88px",
-                oninput: function (e) { max = parseInt(e.target.value, 10) || 100; } })
-            ])
-          ]),
-          h("div", { class: "row" }, [
-            h("button", { class: "primary", text: "Import and mine", onclick: runSite })
-          ]),
-          h("p", { class: "note", text: source === "lichess"
-            ? "Lichess only embeds evaluations in games you have run computer analysis on. Without a local Stockfish, everything else is counted and skipped."
-            : "Chess.com exports carry no evaluations at all, so every game needs a local Stockfish to be mined." }),
-          h("p", { class: "note", text: "Only public games are fetched, and nothing is sent anywhere." })
-        ])
-      ]);
+      formHost.appendChild(pasteForm());
     }
 
     function pasteForm() {
@@ -3651,8 +3639,9 @@
             })
           ]),
           h("label", { class: "field", style: "max-width:280px" }, [
-            h("span", { text: "Your name in these games (optional)" }),
-            h("input", { type: "text", placeholder: "matches the White/Black header",
+            h("span", { text: training.hasProfile()
+              ? "Your name in them, if it is not a linked account" : "Your name in these games (optional)" }),
+            h("input", { type: "text", placeholder: "matches the White or Black tag",
               spellcheck: "false", oninput: function (e) { pgnName = e.target.value; } })
           ]),
           h("div", { class: "row" }, [
@@ -3797,23 +3786,35 @@
       tick();
     }
 
-    function runSite() {
-      if (!username.trim()) { toast("Enter a username.", "error"); return; }
-      busy("Fetching and mining up to " + max + " games\u2026");
-      api.importer({ source: source, username: username.trim(), maxGames: max })
-        .then(function (data) { app.player = username.trim(); done(data); })
+    function runPaste() {
+      if (!pgnText.trim()) { toast("Paste some PGN first.", "error"); return; }
+      var ui = busy("Reading pasted games\u2026");
+      // Reading games takes a while, so the server answers with a job to follow
+      // rather than a result. This page used to treat the one as the other, and
+      // announced that nothing had been imported while the import was running.
+      var name = pgnName.trim();
+      if (training.hasProfile() && !name) {
+        request("/api/profiles/" + app.player + "/paste", { method: "POST", body: { pgn: pgnText } })
+          .then(function (job) { follow(job, ui, pasted); }).catch(failed);
+        return;
+      }
+      api.importPgn({ pgn: pgnText, username: name })
+        .then(function (job) { follow(job, ui, done); })
         .catch(failed);
     }
 
-    function runPaste() {
-      if (!pgnText.trim()) { toast("Paste some PGN first.", "error"); return; }
-      busy("Mining pasted games\u2026");
-      api.importPgn({ pgn: pgnText, username: pgnName.trim() })
-        .then(function (data) {
-          if (pgnName.trim()) app.player = pgnName.trim();
-          done(data);
-        })
-        .catch(failed);
+    function pasted(data) {
+      clear(result);
+      result.appendChild(h("div", { class: "verdict " + (data.games ? "pass" : "fail") }, [
+        h("div", { class: "head" }, [h("span", { text: data.games
+          ? "Read " + plural(data.games, "game") + " of yours" : "None of these games were yours" })]),
+        h("div", { class: "detail", text: data.games
+          ? "Found " + plural(data.moments, "position") + " to train on and " + plural(data.mistakes, "mistake") + "."
+          : "No linked account is playing in them. Type the name you use there and try again." })
+      ].concat(data.problems && data.problems.length ? [h("div", { class: "note", text: data.problems.join(" ") })] : [])));
+      if (data.games) result.appendChild(h("div", { class: "row", style: "margin-top:14px" }, [
+        h("a", { class: "btn primary", href: "#/coach", text: "Go to Coach" })]));
+      refreshStatus().then(renderAside);
     }
 
     function done(data, stopped) {
@@ -3962,7 +3963,7 @@
     root.appendChild(h("div", { class: "view-head" }, [
       h("div", null, [
         h("h1", { text: "Review" }),
-        h("p", { text: "Your imported games, worst first by number of real mistakes. Open one to walk through it with the evaluation alongside." })
+        h("p", { text: "Your games, worst first by number of real mistakes. Open one, judge it yourself, then see what the engine thinks." })
       ])
     ]));
     var host = h("div");
@@ -3975,7 +3976,7 @@
         host.appendChild(emptyState(
           "No games imported",
           "Review works from the games you have imported. Bring some in and every mistake in them becomes reviewable.",
-          "Import games", "#/import"
+          "Link an account", "#/profile"
         ));
         return;
       }
@@ -4096,7 +4097,8 @@
     var kit = engineKit({
       view: "review", board: board, evalbar: shell.evalbar, col: shell.col,
       position: function () {
-        if (!game || !game.plies.length) return null;
+        // A blind review with the engine's opinion on screen is not one.
+        if (!game || !game.plies.length || blind) return null;
         var p = game.plies[at];
         return {
           fen: p.fenAfter, orientation: board.orientation,
@@ -4114,13 +4116,21 @@
     ]));
 
     var game = null, at = 0;
+    /* Your own judgement first. A game opened from the list hides everything the
+       engine thinks until you have said what you think and asked to see it; one
+       opened at a particular move is being looked up, not reviewed, and is not
+       hidden. */
+    var blind = false, verdicts = {}, outcome = null;
     /* { game: bool, plies: { ply: note } } -- loaded alongside the game so the
        move list can mark the starred plies on its first render. */
     var stars = { game: false, plies: {} };
 
     Promise.all([
       api.game_(gameId),
-      api.starsFor(gameId).catch(function () { return { game: false, plies: {} }; })
+      api.starsFor(gameId).catch(function () { return { game: false, plies: {} }; }),
+      training.hasProfile()
+        ? request("/api/practice" + playerQuery(["kind=review"])).catch(function () { return { practice: [] }; })
+        : Promise.resolve({ practice: [] })
     ]).then(function (both) {
       var data = both[0];
       game = data;
@@ -4130,9 +4140,12 @@
       // Stored evaluations go straight in; the engine only fills the gaps.
       game.plies.forEach(function (p) { kit.seed(p.fenAfter, p.cp, p.winPct); });
       stars = { game: !!both[1].game, plies: both[1].plies || {} };
+      var reviewed = both[2].practice.some(function (r) { return r.ref === gameId; });
+      blind = startPly == null && !reviewed && game.hasEvals && game.plies.length > 12;
+      if (game.you) board.setOrientation(game.you);
       renderHead();
       var last = data.plies.length ? data.plies.length - 1 : 0;
-      goto(startPly == null ? last : Math.max(0, Math.min(last, startPly)));
+      goto(blind ? 0 : startPly == null ? last : Math.max(0, Math.min(last, startPly)));
       renderGraph();
     }).catch(function (err) {
       // A stale link -- most often a game cleared by a re-seed. An empty board
@@ -4147,7 +4160,7 @@
           " It may have been cleared by a re-seed, or the link may be from an older corpus." }),
         h("div", { class: "row", style: "margin-top:10px" }, [
           h("a", { class: "btn primary", href: "#/review", text: "All games" }),
-          h("a", { class: "btn", href: "#/import", text: "Import games" })
+          h("a", { class: "btn", href: "#/profile", text: "Bring in games" })
         ])
       ]));
     });
@@ -4179,7 +4192,7 @@
         body: function () { return { gameId: gameId }; },
         onChange: function (on) { stars.game = on; }
       }));
-      head.appendChild(h("div", { class: "stats" }, tiles.map(function (s) {
+      if (!blind) head.appendChild(h("div", { class: "stats" }, tiles.map(function (s) {
         return h("div", { class: "stat" }, [
           h("div", { class: "k", text: s.k }), h("div", { class: "v", text: String(s.v) })
         ]);
@@ -4221,11 +4234,15 @@
 
       // Stored scores are used as they are. The engine is asked only for what
       // the review does not already know, and for the best moves when they are on.
-      side.appendChild(kit.toolbar);
-      side.appendChild(kit.readout);
-      side.appendChild(kit.linesPanel);
+      if (blind) side.appendChild(blindPanel(p));
+      else {
+        if (outcome) side.appendChild(outcomePanel());
+        side.appendChild(kit.toolbar);
+        side.appendChild(kit.readout);
+        side.appendChild(kit.linesPanel);
+      }
 
-      if (p.severity || p.isSetup) {
+      if (!blind && (p.severity || p.isSetup)) {
         var cls = p.severity === "blunder" ? "fail" : p.severity ? "warn" : "warn";
         var bits = [];
         if (p.severity) {
@@ -4267,6 +4284,76 @@
       swapMoveList(movesHost, moveGrid(), at);
     }
 
+    /* ---- reviewing blind ------------------------------------------------- */
+
+    function blindPanel(p) {
+      var count = Object.keys(verdicts).length, chosen = verdicts[p.ply];
+      return h("div", { class: "panel" }, [
+        h("header", null, ["Your judgement first"]),
+        h("div", { class: "body" }, [
+          h("p", { text: "Step through and stop where the game turned. Say who stood better there, then see what the engine thinks." }),
+          h("div", { class: "field" }, [
+            // Not the label style: capitals turn a pawn move into a bishop's.
+            h("span", { class: "asis", text: "After " + (p.white ? p.moveNumber + "." : p.moveNumber + "\u2026") + p.san }),
+            h("div", { class: "seg" }, [["white", "White better"], ["level", "Level"], ["black", "Black better"]].map(function (v) {
+              return h("button", {
+                type: "button", text: v[1], "aria-pressed": chosen === v[0] ? "true" : "false",
+                onclick: function () {
+                  if (verdicts[p.ply] === v[0]) delete verdicts[p.ply];
+                  else verdicts[p.ply] = v[0];
+                  renderSide();
+                }
+              });
+            }))
+          ]),
+          h("div", { class: "row" }, [
+            h("button", { class: count >= 3 ? "primary" : "", text: "Show the engine\u2019s verdict", onclick: reveal }),
+            h("span", { class: "note", text: count
+              ? plural(count, "position") + " judged" + (count < 3 ? ", three or more is better" : "")
+              : "Judge at least three positions" })
+          ])
+        ])
+      ]);
+    }
+
+    function reveal() {
+      var judged = Object.keys(verdicts).map(Number);
+      var turning = game.plies.filter(function (p) { return p.severity === "blunder"; });
+      var right = judged.filter(function (ply) {
+        var win = game.plies[ply] && game.plies[ply].winPct;
+        if (win == null) return false;
+        return verdicts[ply] === (win >= 60 ? "white" : win <= 40 ? "black" : "level");
+      });
+      // Within a move either side: stopping just before the blunder is, if
+      // anything, the better place to have stopped.
+      var found = turning.filter(function (p) {
+        return judged.some(function (ply) { return Math.abs(ply - p.ply) <= 2; });
+      });
+      outcome = { judged: judged.length, right: right.length, turning: turning.length, found: found.length };
+      blind = false;
+      if (judged.length) {
+        logPractice({ kind: "review", ref: gameId, passed: judged.length >= 3,
+                      score: Math.round(100 * right.length / judged.length), detail: outcome });
+      }
+      renderHead();
+      renderGraph();
+      goto(turning.length ? turning[0].ply : at);
+    }
+
+    function outcomePanel() {
+      var o = outcome;
+      return h("div", { class: "verdict" }, [
+        h("div", { class: "head" }, [h("span", { text: o.judged
+          ? "You judged " + o.right + " of " + plural(o.judged, "position") + " as the engine does"
+          : "Revealed without a judgement" })]),
+        h("div", { class: "detail", text: o.turning
+          ? "The game turned " + (o.turning === 1 ? "once" : o.turning + " times") + ", and you stopped at "
+            + (o.found === o.turning ? (o.turning === 1 ? "it" : "all of them") : o.found + ".") + (o.found === o.turning ? "." : "")
+            + " You are looking at the first one now."
+          : "Neither side made a big blunder in this one." })
+      ]);
+    }
+
     /* A star on one move, with a note. The note is what makes it useful a
        month later: "star" on its own tells you something mattered here and not
        what. Saved on blur rather than per keystroke. */
@@ -4305,7 +4392,7 @@
     }
 
     function moveGrid() {
-      var showEval = kit.showsEval();
+      var showEval = kit.showsEval() && !blind;
       // Stored marks come from the import-time analysis and know about motifs;
       // live marks only speak for a game imported without scores.
       var live = showEval ? kit.marks(plyHistory, game.plies[0].fenBefore) : {};
@@ -4317,7 +4404,9 @@
       function cell(index) {
         var p = game.plies[index];
         var kids = [h("span", { class: "san", text: p.san })];
-        if (p.severity) kids.push(h("span", { class: "sev " + p.severity, text: GLYPH[p.severity] }));
+        if (blind) {
+          if (verdicts[p.ply]) kids.push(h("span", { class: "sev setup", text: "\u25cf", title: "You judged this position" }));
+        } else if (p.severity) kids.push(h("span", { class: "sev " + p.severity, text: GLYPH[p.severity] }));
         else if (p.isSetup) kids.push(h("span", { class: "sev setup", text: "\u25cb" }));
         else if (live[index]) {
           kids.push(h("span", { class: "sev " + live[index].severity, text: GLYPH[live[index].severity],
@@ -4356,6 +4445,7 @@
     function renderGraph() {
       clear(graphHost);
       graph = null;
+      if (blind) return;
       if (!game.hasEvals) {
         graphHost.appendChild(h("div", { class: "panel" }, [
           h("div", { class: "body" }, [h("p", { class: "note",
@@ -4458,7 +4548,7 @@
           only === "mine"
             ? "None of these have happened in your games yet. Import some and come back."
             : "No terms match this filter.",
-          "Import games", "#/import"
+          "Link an account", "#/profile"
         ));
       }
     }).catch(function (err) { toast(err.message, "error"); });
@@ -4644,7 +4734,9 @@
 
   var PALETTE_VIEWS = [
     ["Home", "Your progress at a glance", "#/home"],
-    ["Coach", "What to work on next, and why", "#/coach"],
+    ["Coach", "Today's session, and whether it is working", "#/coach"],
+    ["Critical moments", "Is something there? Then find it", "#/moments"],
+    ["Profile", "Link accounts and bring in games", "#/profile"],
     ["Course", "The whole syllabus, in order", "#/course"],
     ["Drills", "Cards built from your own mistakes", "#/drills"],
     ["Patterns", "Shapes that keep costing you games", "#/patterns"],
@@ -4659,7 +4751,7 @@
     ["Standings", "The library's strongest players, counted", "#/compete?tab=standings"],
     ["Tournaments", "How to enter one and what happens", "#/compete?tab=tournaments"],
     ["Glossary", "The vocabulary Orbit uses", "#/glossary"],
-    ["Import games", "Pull from Lichess, or paste PGN", "#/import"]
+    ["Paste PGN", "Games from a file or another site", "#/import"]
   ];
 
   var palette = {
@@ -5267,6 +5359,7 @@
   function viewEndgames(root, params) {
     var groups = [], group = null, chosen = null;
     var state = null, session = null, playing = false, thinking = false;
+    var logged = null;          // the session whose result has been saved
     var shell = boardShell({ evalbar: true });
     var side = h("div", { class: "side-col" });
     var movesHost = h("div");
@@ -5512,6 +5605,12 @@
       board.setInteractive(!next.outcome && !next.engineToMove);
       renderSide();
       kit.refresh();
+      if (playing && next.outcome && next.id !== logged) {
+        logged = next.id;
+        logPractice({ kind: "endgame", ref: chosen.id,
+          passed: next.outcome.winner === chosen.you || (chosen.goal === "draw" && !next.outcome.winner),
+          detail: { result: next.outcome.result, moves: next.history.length } });
+      }
       return next;
     }
 
@@ -5547,7 +5646,10 @@
     var who = params.get("player") || "";
     var data = null, at = 0, session = null;
     var busy = false, waiting = false, feedback = null;
-    var score = { asked: 0, matched: 0, lost: 0 };
+    // Only moves actually chosen and priced are averaged. One that was shown, or
+    // that no engine could compare, would otherwise count as costing nothing.
+    var score = { asked: 0, matched: 0, lost: 0, shown: 0, unpriced: 0 };
+    var saved = false, stopped = false;
 
     var shell = boardShell({ evalbar: true });
     var side = h("div", { class: "side-col" });
@@ -5623,7 +5725,18 @@
        only ever handed over when it is your turn to choose. */
     function advance() {
       if (!data) return;
-      if (at >= data.plies.length) { board.setInteractive(false); render(); return; }
+      if (over()) {
+        waiting = false;
+        board.setInteractive(false);
+        render();
+        if (!saved && score.asked >= 5) {
+          saved = true;
+          logPractice({ kind: "study", ref: gameId,
+                        score: perMove(),
+                        detail: { asked: score.asked, matched: score.matched, shown: score.shown } });
+        }
+        return;
+      }
       var ply = data.plies[at];
       var mine = (ply.white && data.you === "white") || (!ply.white && data.you === "black");
       if (mine) {
@@ -5636,6 +5749,21 @@
       board.setInteractive(false);
       render();
       push(ply.uci).then(function () { at += 1; advance(); });
+    }
+
+    function over() { return stopped || at >= data.plies.length; }
+
+    /* Without an engine only the matches have a price, and they are all zero. */
+    function perMove() {
+      return score.asked && !score.unpriced ? Math.round(10 * score.lost / score.asked) / 10 : null;
+    }
+
+    /* A master game is often longer than the time there is for one. What was
+       guessed before stopping is still worth keeping. */
+    function stopHere() {
+      if (!waiting || busy) return;
+      stopped = true; feedback = null;
+      advance();
     }
 
     function push(uci) {
@@ -5676,7 +5804,10 @@
             best: scored.best
           };
         })
-        .catch(function () { feedback = { same: false, san: ply.san, failed: true }; })
+        .catch(function () {
+          score.unpriced += 1;
+          feedback = { same: false, san: ply.san, failed: true };
+        })
         .then(function () {
           busy = false;
           // The game continues down its own line whatever you chose.
@@ -5689,7 +5820,7 @@
       if (!waiting || busy) return;
       var ply = data.plies[at];
       waiting = false;
-      score.asked += 1;
+      score.shown += 1;
       feedback = { shown: true, san: ply.san };
       board.setInteractive(false);
       push(ply.uci).then(function () { at += 1; advance(); });
@@ -5698,7 +5829,7 @@
     function render() {
       if (!data) return;
       clear(side);
-      var done = at >= data.plies.length;
+      var done = over();
       var ply = done ? null : data.plies[at];
 
       side.appendChild(h("div", { class: "panel" }, [
@@ -5709,7 +5840,8 @@
         })]),
         h("div", { class: "body" }, [
           done
-            ? h("p", { class: "ask", text: "That is the whole game." })
+            ? h("p", { class: "ask", text: stopped ? "Stopped at move " + data.plies[at].moveNumber + "."
+                                                   : "That is the whole game." })
             : waiting
               ? h("div", { class: "prompt" }, [
                   h("div", { class: "who", text: "Move " + ply.moveNumber
@@ -5721,13 +5853,16 @@
           feedbackBox(),
           h("div", { class: "row" }, [
             done ? null : h("button", { text: "Show me", onclick: showMove, disabled: !waiting }),
+            done || score.asked < 5 ? null
+              : h("button", { text: "Stop here", onclick: stopHere, disabled: !waiting }),
+            done && training.hasProfile() ? h("a", { class: "btn primary", href: "#/coach", text: "Back to today\u2019s session" }) : null,
             h("a", { class: "btn ghost", href: "#/masters", text: "Library" })
           ])
         ])
       ]));
 
       if (score.asked) {
-        var perMove = score.asked ? score.lost / score.asked : 0;
+        var cost = perMove();
         side.appendChild(h("div", { class: "panel" }, [
           h("header", null, ["How you are doing"]),
           h("div", { class: "body" }, [
@@ -5737,7 +5872,7 @@
               h("span", { text: "Same as the game" }),
               h("b", { class: "mono", text: String(score.matched) }),
               h("span", { text: "Given away per move" }),
-              h("b", { class: "mono", text: perMove.toFixed(1) + "%" })
+              h("b", { class: "mono", text: cost == null ? "\u2014" : cost.toFixed(1) + "%" })
             ]),
             h("p", { class: "note", text: "Matching a world champion is not the "
               + "target. What your choices cost is." })
@@ -5805,115 +5940,6 @@
       }
     }
   }
-
-  /* ====================================================================== */
-  /* Coach                                                                   */
-  /* ====================================================================== */
-
-  /* Orbit measures a great deal and, until this page, prescribed nothing.
-     Everything here is computed from your own games; the interesting part is
-     what it refuses to say. A recommendation that cannot clear its evidence
-     threshold is listed as unavailable with the reason, rather than softened
-     into a guess -- "not enough of your games to tell yet" is more useful than
-     an opinion held for the sake of having one. */
-  function viewCoach(root) {
-    var head = h("div", { class: "view-head" });
-    var host = h("div", { style: "display:grid;gap:16px" });
-    root.appendChild(head);
-    root.appendChild(host);
-    head.appendChild(h("div", null, [
-      h("h1", { text: "What to work on" }),
-      h("p", { text: "Built from your own games. Nothing here is general advice." })
-    ]));
-    host.appendChild(loadingPanel("Reading everything you have done\u2026"));
-
-    api.coach(playerQuery()).then(function (data) {
-      clear(host);
-      var focus = data.focus || [];
-
-      if (!focus.length) {
-        host.appendChild(emptyState(
-          "Nothing to prescribe yet",
-          "There is not enough here to say anything honest. Import a couple of "
-            + "hundred of your games and this page starts working.",
-          "Import games", "#/import"
-        ));
-      }
-
-      focus.forEach(function (item, i) {
-        host.appendChild(h("div", { class: "focus" }, [
-          h("div", { class: "focus-rank mono", text: String(i + 1) }),
-          h("div", { class: "focus-body" }, [
-            h("h2", { text: item.title }),
-            h("p", { class: "focus-why", text: item.why }),
-            item.evidence && item.evidence.length
-              ? h("div", { class: "focus-ev" }, item.evidence.map(function (e) {
-                  return h("span", { class: "ev-chip mono", text: e });
-                }))
-              : null,
-            h("div", { class: "row" }, (item.actions || []).map(function (a, n) {
-              return h("a", {
-                class: "btn" + (n === 0 ? " primary" : ""),
-                href: a.href, text: a.label
-              });
-            }))
-          ])
-        ]));
-      });
-
-      if ((data.later || []).length) {
-        host.appendChild(h("div", { class: "panel plain" }, [
-          h("header", null, ["After that"]),
-          h("div", { class: "body tight" }, [
-            h("div", { class: "hardlist" }, data.later.map(function (item) {
-              var href = (item.actions && item.actions[0] && item.actions[0].href) || "#/home";
-              return h("a", { class: "hard", href: href }, [
-                h("span", { class: "hard-name", text: item.title }),
-                h("span", { class: "hard-rate note",
-                            text: (item.evidence || [])[0] || "" })
-              ]);
-            }))
-          ])
-        ]));
-      }
-
-      // The refusals, stated plainly. This is the part that keeps the rest
-      // trustworthy.
-      if ((data.unavailable || []).length) {
-        host.appendChild(h("div", { class: "panel plain" }, [
-          h("header", null, ["Not enough evidence yet"]),
-          h("div", { class: "body" }, [
-            h("p", { class: "note", text: "These would be worth saying and "
-              + "cannot be said honestly from what you have played so far." }),
-            h("div", { class: "kv", style: "margin-top:10px" },
-              data.unavailable.reduce(function (acc, u) {
-                acc.push(h("span", { text: COACH_NAMES[u.id] || u.id }));
-                acc.push(h("b", { class: "note", text: "needs " + u.need }));
-                return acc;
-              }, []))
-          ])
-        ]));
-      }
-
-      var c = data.corpus || {};
-      host.appendChild(h("p", { class: "corpus-note", text:
-        "From " + plural(c.own || 0, "game") + " of your own"
-        + (c.sample ? " and " + plural(c.sample, "bundled sample", "bundled samples") : "")
-        + ", " + plural(c.mistakes || 0, "mistake") + " mined, "
-        + plural(c.patterns || 0, "pattern") + " named." }));
-    }).catch(function (err) {
-      clear(host);
-      host.appendChild(errorPanel(err, function () { route(); }));
-    });
-  }
-
-  var COACH_NAMES = {
-    "pattern-weakest": "Which shape you answer worst",
-    "pattern-costliest": "Which shape costs you most",
-    "opening": "Which opening to study",
-    "clock": "Whether the clock is the problem",
-    "endgames": "Endgame progress"
-  };
 
   /* ====================================================================== */
   /* Course                                                                  */
@@ -6628,7 +6654,7 @@
         h("a", { class: "btn primary", href: "#/course?module=openings",
                  text: "Fix your openings first" }),
         h("a", { class: "btn", href: "#/endgames", text: "Drill the endings" }),
-        h("a", { class: "btn", href: "#/import", text: "Import the games after" })
+        h("a", { class: "btn", href: "#/profile", text: "Import the games after" })
       ]));
     }).catch(function (err) {
       clear(host);
@@ -6645,9 +6671,19 @@
   /* router                                                                  */
   /* ====================================================================== */
 
+  var training = window.OrbitTraining({
+    h: h, clear: clear, toast: toast, request: request, app: app, plural: plural,
+    settings: settings, Board: Board, boardShell: boardShell, loadingPanel: loadingPanel,
+    errorPanel: errorPanel, emptyState: emptyState, formatDuration: formatDuration,
+    dayChart: dayChart, setPlayer: setPlayer, refreshStatus: refreshStatus, route: route,
+    sound: function (kind) { Sound[kind](); }
+  });
+
   var ROUTES = {
     home: viewHome,
-    coach: viewCoach,
+    coach: training.coach,
+    moments: training.moments,
+    profile: training.profile,
     course: viewCourse,
     drills: viewDrills,
     review: viewReview,
@@ -6709,7 +6745,8 @@
         label.textContent = "no engine";
         chip.title = data.engine.error || "Stockfish not found";
       }
-      if (!app.player && data.corpus.players.length) app.player = data.corpus.players[0];
+      var known = data.corpus.players.some(function (p) { return p.id === app.player; });
+      if (!known) setPlayer(data.corpus.players.length ? data.corpus.players[0].id : null);
       renderPlayerPicker(data.corpus.players);
     }).catch(function () {
       document.getElementById("engine-label").textContent = "server offline";
@@ -6723,14 +6760,12 @@
     if (!players || players.length < 2) { wrap.hidden = true; return; }
     wrap.hidden = false;
     clear(select);
-    select.appendChild(h("option", { value: "", text: "Everyone" }));
-    players.forEach(function (name) {
-      select.appendChild(h("option", {
-        value: name, text: name, selected: name === app.player
-      }));
+    players.forEach(function (p) {
+      select.appendChild(h("option", { value: p.id, text: p.name, selected: p.id === app.player }));
     });
     select.onchange = function (ev) {
-      app.player = ev.target.value || null;
+      setPlayer(ev.target.value);
+      app.session = { done: 0, passed: 0, hinted: 0, log: [] };
       route();
     };
   }
@@ -6779,5 +6814,12 @@
      copes with `app.status` being null; only the engine notices, so re-render
      once if it turns out there is one. */
   route();
-  refreshStatus().then(function () { if (engineOn()) route(); });
+  var drawnFor = app.player;
+  refreshStatus().then(function () {
+    // Not under somebody's hands: drawing the page again empties whatever they
+    // have started typing into it, and a first visit starts with typing a name.
+    var el = document.activeElement;
+    var typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+    if (app.player !== drawnFor || (engineOn() && !typing)) route();
+  });
 })();

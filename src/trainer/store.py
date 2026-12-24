@@ -12,6 +12,7 @@ a single file with no server.
 
 from __future__ import annotations
 
+import os
 import threading
 import urllib.request
 from dataclasses import dataclass
@@ -21,7 +22,21 @@ from typing import Iterable
 
 import duckdb
 
+from .facts import COLUMNS as FACT_COLUMNS, Facts
 from .mine import CriticalNode
+
+
+
+def database() -> Path:
+    """The file in use, for the app and every script alike.
+
+    ORBIT_DB points them at a different one, which is how to try something out:
+    testing against the real file once left eighty invented results in
+    somebody's training history.
+    """
+    root = Path(__file__).resolve().parents[2]
+    return Path(os.environ.get("ORBIT_DB") or root / "data" / "trainer.duckdb")
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS critical_nodes (
@@ -124,6 +139,125 @@ CREATE TABLE IF NOT EXISTS imported_games (
     played_at VARCHAR,
     pgn       VARCHAR
 );
+
+-- One person, however many accounts they play on. Everything that asks "whose
+-- games are these" goes through here, so nothing downstream has to know that a
+-- player has a Lichess name and a Chess.com name.
+CREATE TABLE IF NOT EXISTS profiles (
+    id         VARCHAR PRIMARY KEY,
+    name       VARCHAR,
+    minutes    INTEGER,         -- how long a training session is
+    created_at DOUBLE
+);
+
+CREATE TABLE IF NOT EXISTS profile_accounts (
+    profile_id VARCHAR,
+    source     VARCHAR,
+    username   VARCHAR,         -- lower-cased; the key
+    display    VARCHAR,         -- as the site spells it
+    ratings    VARCHAR,         -- JSON, as last read from the site
+    flagged    BOOLEAN,         -- the site has marked the account
+    counted    BOOLEAN,         -- whether its games shape the diagnosis
+    linked_at  DOUBLE,
+    synced_at  DOUBLE,
+    PRIMARY KEY (profile_id, source, username)
+);
+
+-- Games somebody has asked to leave out of an account that otherwise counts, say
+-- because a friend borrowed it. Kept by game rather than by date, so that
+-- whatever is played next counts as usual.
+CREATE TABLE IF NOT EXISTS left_out (
+    profile_id VARCHAR,
+    game_id    VARCHAR
+);
+
+-- See facts.py. One row per player per game; the diagnosis is sums over these.
+CREATE TABLE IF NOT EXISTS game_facts (
+    game_id       VARCHAR,
+    username      VARCHAR,
+    source        VARCHAR,
+    played_at     DOUBLE,
+    speed         VARCHAR,
+    time_control  VARCHAR,
+    white         BOOLEAN,
+    score         DOUBLE,
+    rating        INTEGER,
+    opp_rating    INTEGER,
+    line          VARCHAR,
+    setup         VARCHAR,
+    ended         VARCHAR,
+    moves         INTEGER,
+    blunders      INTEGER,
+    calm_blunders INTEGER,
+    chances       INTEGER,
+    missed        INTEGER,
+    missed_calm   INTEGER,
+    cost_missed   DOUBLE,
+    cost_calm     DOUBLE,
+    cost_rushed   DOUBLE,
+    cost_small    DOUBLE,
+    cost_clock    DOUBLE,
+    opp_moves     INTEGER,
+    opp_blunders  INTEGER,
+    opp_chances   INTEGER,
+    opp_missed    INTEGER,
+    best_win      DOUBLE,
+    eval10        INTEGER,
+    clock20       DOUBLE,
+    opp_clock20   DOUBLE,
+    PRIMARY KEY (game_id, username)
+);
+
+-- Positions to be asked about, each confirmed by the engine. See moments.py.
+CREATE TABLE IF NOT EXISTS moments (
+    id         VARCHAR PRIMARY KEY,   -- game_id:ply
+    game_id    VARCHAR,
+    ply        INTEGER,
+    username   VARCHAR,
+    kind       VARCHAR,               -- chance | danger | quiet
+    fen        VARCHAR,
+    before_fen VARCHAR,               -- the position their last move was played in
+    last_uci   VARCHAR,
+    last_san   VARCHAR,
+    played_uci VARCHAR,
+    played_san VARCHAR,
+    lost       DOUBLE,
+    stakes     DOUBLE,                -- best move minus fourth best, in win%
+    options    VARCHAR,               -- JSON: the engine's top moves
+    clock_left DOUBLE,
+    played_at  DOUBLE
+);
+
+CREATE TABLE IF NOT EXISTS moment_log (
+    id         BIGINT,
+    player     VARCHAR,
+    moment_id  VARCHAR,
+    kind       VARCHAR,
+    called     VARCHAR,               -- something | nothing
+    call_right BOOLEAN,
+    uci        VARCHAR,
+    lost       DOUBLE,
+    passed     BOOLEAN,
+    seconds    DOUBLE,
+    logged_at  DOUBLE
+);
+
+CREATE SEQUENCE IF NOT EXISTS moment_log_id START 1;
+
+-- Everything else that counts as practice: endings played out, master games
+-- studied, own games reviewed blind.
+CREATE TABLE IF NOT EXISTS practice_log (
+    id     BIGINT,
+    player VARCHAR,
+    kind   VARCHAR,                   -- endgame | study | review
+    ref    VARCHAR,
+    passed BOOLEAN,
+    score  DOUBLE,
+    detail VARCHAR,                   -- JSON
+    logged_at DOUBLE
+);
+
+CREATE SEQUENCE IF NOT EXISTS practice_log_id START 1;
 """
 
 # Added after the first release, so existing corpora need them bolted on.
@@ -178,7 +312,7 @@ def _orbit_is_running(port: int = 8000) -> bool:
 class Store:
     """A DuckDB file holding mined mistakes."""
 
-    def __init__(self, path: str | Path = "data/trainer.duckdb"):
+    def __init__(self, path: str | Path | None = None):
         # Background imports write while the UI reads, so the lock lives here
         # rather than at every call site. Re-entrant because the roll-ups call
         # each other.
@@ -188,7 +322,7 @@ class Store:
         # borrowing one never waits on the write lock.
         self._readers: list = []
         self._readers_lock = threading.Lock()
-        self.path = Path(path)
+        self.path = Path(path) if path else database()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.con = duckdb.connect(str(self.path))
@@ -223,6 +357,19 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self.con.close()
+
+    def settle(self) -> None:
+        """Fold everything written so far into the database file itself.
+
+        Recent writes live in a side file until the database is closed, and this
+        one is usually closed by closing a window. They would be recovered on the
+        next start, but an hour of reading games deserves better than usually.
+        """
+        with self._lock:
+            try:
+                self.con.execute("CHECKPOINT")
+            except duckdb.Error:
+                pass                      # somebody is mid-read; next time
 
     # -- raw access, serialised ---------------------------------------------
 
@@ -277,6 +424,68 @@ class Store:
         with self._lock:
             self.con.execute(sql, params or [])
 
+    # -- people -------------------------------------------------------------
+
+    def names(self, player: str | None, everything: bool = False) -> list[str]:
+        """Every username that is this person, lower-cased.
+
+        A profile is several accounts; anything else is taken to be a username
+        as it appears in a PGN, which is how one-off names in pasted games and
+        the bundled demo still work.
+
+        Accounts that are linked but not counted are left out, so that patterns
+        and cards agree with the diagnosis about whose play is being trained.
+        ``everything`` includes them, for listing games rather than judging them.
+        """
+        if not player:
+            return []
+        rows = self.query(
+            "SELECT username, counted FROM profile_accounts WHERE profile_id = ?", [player])
+        if rows:
+            return sorted({r[0] for r in rows if everything or r[1]}) or [""]
+        known = self.query_one("SELECT 1 FROM profiles WHERE id = ?", [player])
+        # A profile with no accounts yet has no games, not everybody's.
+        return [""] if known else [player.lower()]
+
+    # For a game_id column, given the player once more as a parameter.
+    COUNTS = "NOT IN (SELECT game_id FROM left_out WHERE profile_id = ?)"
+
+    def is_player(
+        self, column: str, player: str, everything: bool = False
+    ) -> tuple[str, list]:
+        """SQL that keeps rows where ``column`` is one of this person's names.
+
+        Games they have left out go too, unless ``everything``. That needs the
+        row's ``game_id``, taken from the same table as ``column``.
+        """
+        names = self.names(player, everything)
+        named = f"lower({column}) IN ({', '.join('?' * len(names))})"
+        if everything:
+            return named, list(names)
+        table = column.rpartition(".")[0]
+        game = f"{table}.game_id" if table else "game_id"
+        return f"({named} AND {game} {self.COUNTS})", [*names, player]
+
+    def leave_out(self, player: str, source: str, username: str, latest: int) -> int:
+        """Leave out an account's newest games. Returns how many that is.
+
+        Replaces what was left out of that account before, so 0 counts them all.
+        """
+        account = [username.lower(), source]
+        chosen = [r[0] for r in self.query(
+            "SELECT game_id FROM game_facts WHERE username = ? AND source = ? "
+            "ORDER BY played_at DESC NULLS LAST, game_id LIMIT ?",
+            [*account, max(0, latest)])]
+        self.execute(
+            "DELETE FROM left_out WHERE profile_id = ? AND game_id IN "
+            "(SELECT game_id FROM game_facts WHERE username = ? AND source = ?)",
+            [player, *account])
+        if chosen:
+            with self._lock:
+                self.con.executemany(
+                    "INSERT INTO left_out VALUES (?, ?)", [(player, g) for g in chosen])
+        return len(chosen)
+
     def record_pgn(
         self, game_id: str, source: str, username: str, played_at: str, pgn: str,
         eco: str | None = None, opening: str | None = None,
@@ -297,9 +506,14 @@ class Store:
         # the WHERE turns the LEFT JOIN into an inner one and silently drops
         # every opening you play well, which is exactly the useful comparison.
         join, params = ["n.game_id = g.game_id"], []
+        where = "g.opening IS NOT NULL"
         if player:
-            join.append("lower(n.mover_name) = lower(?)")
-            params.append(player)
+            sql, names = self.is_player("n.mover_name", player)
+            join.append(sql)
+            params.extend(names)
+            sql, names = self.is_player("g.username", player)
+            where += f" AND {sql}"
+            params.extend(names)
         return self.query(
             f"""
             SELECT g.opening, any_value(g.eco),
@@ -309,7 +523,7 @@ class Store:
                    count(n.ply) FILTER (WHERE n.severity = 'blunder')   AS blunders
             FROM imported_games g
             LEFT JOIN critical_nodes n ON {" AND ".join(join)}
-            WHERE g.opening IS NOT NULL
+            WHERE {where}
             GROUP BY g.opening
             ORDER BY damage DESC, games DESC
             LIMIT ?
@@ -356,8 +570,9 @@ class Store:
     def _where(self, player: str | None, exclude_time_pressure: bool) -> tuple[str, list]:
         clauses, params = ["pattern IS NOT NULL"], []
         if player:
-            clauses.append("lower(mover_name) = lower(?)")
-            params.append(player)
+            sql, names = self.is_player("mover_name", player)
+            clauses.append(sql)
+            params.extend(names)
         if exclude_time_pressure:
             clauses.append("NOT coalesce(time_pressure, FALSE)")
         return " AND ".join(clauses), params
@@ -436,6 +651,101 @@ class Store:
             """,
             [pattern, limit],
         )
+
+    # -- facts and moments ---------------------------------------------------
+
+    def save_facts(self, rows: Iterable[Facts]) -> None:
+        rows = [f.to_row() for f in rows]
+        if rows:
+            with self._lock:
+                self.con.executemany(
+                    f"INSERT OR REPLACE INTO game_facts ({', '.join(FACT_COLUMNS)}) "
+                    f"VALUES ({', '.join('?' * len(FACT_COLUMNS))})", rows)
+
+    def facts(self, player: str) -> list[dict]:
+        """Every analysed game for this person, oldest first.
+
+        An account can be linked without being counted -- one the site has
+        flagged, or a joint account -- and single games can be left out of one
+        that is. Either way they stay in the library and out of the numbers.
+        """
+        rows = self.query(
+            f"""
+            SELECT {', '.join('f.' + c for c in FACT_COLUMNS)}
+            FROM game_facts f
+            JOIN profile_accounts a
+              ON a.username = f.username AND a.source = f.source
+            WHERE a.profile_id = ? AND a.counted AND f.game_id {self.COUNTS}
+            ORDER BY f.played_at NULLS FIRST
+            """, [player, player])
+        return [dict(zip(FACT_COLUMNS, r)) for r in rows]
+
+    MOMENT_COLUMNS = (
+        "id", "game_id", "ply", "username", "kind", "fen", "before_fen", "last_uci",
+        "last_san", "played_uci", "played_san", "lost", "stakes", "options",
+        "clock_left", "played_at",
+    )
+
+    def save_moments(self, rows: Iterable[dict]) -> int:
+        rows = [tuple(r[c] for c in self.MOMENT_COLUMNS) for r in rows]
+        if rows:
+            with self._lock:
+                self.con.executemany(
+                    f"INSERT OR REPLACE INTO moments ({', '.join(self.MOMENT_COLUMNS)}) "
+                    f"VALUES ({', '.join('?' * len(self.MOMENT_COLUMNS))})", rows)
+        return len(rows)
+
+    def moments(self, player: str) -> list[dict]:
+        rows = self.query(
+            f"""
+            SELECT {', '.join('m.' + c for c in self.MOMENT_COLUMNS)}
+            FROM moments m
+            JOIN game_facts f ON f.game_id = m.game_id AND f.username = m.username
+            JOIN profile_accounts a
+              ON a.username = f.username AND a.source = f.source
+            WHERE a.profile_id = ? AND a.counted AND f.game_id {self.COUNTS}
+            """, [player, player])
+        return [dict(zip(self.MOMENT_COLUMNS, r)) for r in rows]
+
+    def moment(self, moment_id: str) -> dict | None:
+        row = self.query_one(
+            f"SELECT {', '.join(self.MOMENT_COLUMNS)} FROM moments WHERE id = ?",
+            [moment_id])
+        return dict(zip(self.MOMENT_COLUMNS, row)) if row else None
+
+    def log_moment(
+        self, player: str, moment_id: str, kind: str, called: str, call_right: bool,
+        uci: str, lost: float, passed: bool, seconds: float | None, at: float,
+    ) -> None:
+        self.execute(
+            "INSERT INTO moment_log VALUES "
+            "(nextval('moment_log_id'), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [player, moment_id, kind, called, call_right, uci, lost, passed, seconds, at])
+
+    def moment_history(self, player: str) -> list[dict]:
+        keys = ("moment_id", "kind", "called", "call_right", "lost", "passed", "seconds", "at")
+        return [dict(zip(keys, r)) for r in self.query(
+            f"SELECT {', '.join(keys[:-1])}, logged_at FROM moment_log "
+            "WHERE player = ? ORDER BY logged_at, id", [player])]
+
+    def log_practice(
+        self, player: str, kind: str, ref: str, passed: bool | None,
+        score: float | None, detail: str, at: float,
+    ) -> None:
+        self.execute(
+            "INSERT INTO practice_log VALUES "
+            "(nextval('practice_log_id'), ?, ?, ?, ?, ?, ?, ?)",
+            [player, kind, ref, passed, score, detail, at])
+
+    def practice(self, player: str, kind: str | None = None) -> list[dict]:
+        keys = ("kind", "ref", "passed", "score", "detail", "at")
+        sql = (f"SELECT {', '.join(keys[:-1])}, logged_at FROM practice_log "
+               "WHERE player = ?")
+        params = [player]
+        if kind:
+            sql += " AND kind = ?"
+            params.append(kind)
+        return [dict(zip(keys, r)) for r in self.query(sql + " ORDER BY logged_at, id", params)]
 
     # -- progress ------------------------------------------------------------
 
@@ -534,8 +844,9 @@ class Store:
         """
         where, params = ["1 = 1"], []
         if player:
-            where.append("lower(mover_name) = lower(?)")
-            params.append(player)
+            sql, names = self.is_player("mover_name", player)
+            where.append(sql)
+            params.extend(names)
         row = self.query_one(
             f"""
             SELECT
@@ -638,18 +949,23 @@ class Store:
         )
         return {int(r[0]): r[1] for r in rows}
 
-    def stars(self, limit: int = 100) -> list[tuple]:
+    def stars(self, limit: int = 100, player: str | None = None) -> list[tuple]:
         """Everything starred, newest first, with the game it belongs to."""
+        where, params = "", []
+        if player:
+            named, params = self.is_player("g.username", player, everything=True)
+            where = f"WHERE {named}"
         return self.query(
-            """
+            f"""
             SELECT s.kind, s.game_id, s.ply, s.label, s.note, s.starred_at,
                    g.opening, g.played_at, g.pgn
             FROM stars s
             LEFT JOIN imported_games g ON g.game_id = s.game_id
+            {where}
             ORDER BY s.starred_at DESC
             LIMIT ?
             """,
-            [limit],
+            [*params, limit],
         )
 
     # -- master library ------------------------------------------------------
